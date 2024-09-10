@@ -34,7 +34,7 @@ data Keyword
 
 data Punc
   = ParenL | ParenR | BraceL | BraceR | AngleL | AngleR
-  | Dot | Comma | Equal | Bang | Plus | Minus
+  | Dot | Comma | Equal | Bang | Plus | Minus | Mul | Divide
   deriving (Eq, Ord, Show)
 
 data Tok
@@ -75,6 +75,8 @@ punc = PuncT <$> choice xs
          , Bang   <$ lexeme (char '!')
          , Plus   <$ lexeme (char '+')
          , Minus  <$ lexeme (char '-')
+         , Mul    <$ lexeme (char '*')
+         , Divide <$ lexeme (char '/')
          ]
 
 ident :: Parser Tok

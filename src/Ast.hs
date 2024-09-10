@@ -11,15 +11,18 @@ data Expr
   = Number Scientific
   | Str Text
   | Boolean Bool
+  | Id Ident
+  | Negate Expr
   | Add Expr Expr
   | Sub Expr Expr
   | Mult Expr Expr
   | Div Expr Expr
   | GreaterThan Expr Expr
+  | GreaterThanOrEquals Expr Expr
   | LessThan Expr Expr
+  | LessThanOrEquals Expr Expr
   | Equals Expr Expr
   | NotEquals Expr Expr
-  | ParenExpr Expr
   deriving (Eq, Show)
 
 data Decl
