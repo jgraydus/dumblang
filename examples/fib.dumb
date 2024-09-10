@@ -1,0 +1,22 @@
+def fib(n) {
+    var a = 0
+    var b = 1
+
+    while n > 0 {
+      var c = a + b
+      a = b
+      b = c
+      n = n - 1
+    }
+
+    return b
+}
+
+def main {
+    std.print("This program calculates the nth fibonacci number.")
+    std.print("Please input n (a whole number that isn't negative)")
+    var n = std.max(0, std.floor(std.parseNumber(std.input())))
+    var result = fib(n)
+    std.print("The result is {}", result)
+}
+

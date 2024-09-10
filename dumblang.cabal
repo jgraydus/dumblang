@@ -1,0 +1,60 @@
+cabal-version:      3.4
+name:               dumblang
+version:            0.1.0.0
+license:            GPL-3.0-only
+license-file:       LICENSE
+category:           Language
+build-type:         Simple
+
+common warnings
+    ghc-options: -Wall
+
+common common
+    default-extensions:
+        DuplicateRecordFields,
+        LambdaCase,
+        OverloadedRecordDot,
+        OverloadedStrings
+    default-language: GHC2021
+
+executable dumblang-exe
+    import:           warnings, common
+    hs-source-dirs:   app 
+    main-is:          Main.hs
+    build-depends:
+        base,
+        dumblang
+
+library
+    import:           warnings, common
+    exposed-modules:
+        Ast,
+        Lib,
+        Parser,
+        Lexer,
+    build-depends:
+        base,
+        containers,
+        frisby,
+        megaparsec,
+        mtl,
+        parser-combinators,
+        scientific,
+        text,
+    hs-source-dirs:   src
+
+test-suite dumblang-tests
+    import:           warnings, common
+    ghc-options:
+        -rtsopts
+        -with-rtsopts=-N
+        -threaded
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Main.hs
+    build-depends:
+        base,
+        dumblang,
+        frisby,
+        hspec,
+
