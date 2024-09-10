@@ -23,6 +23,8 @@ data Expr
   | LessThanOrEquals Expr Expr
   | Equals Expr Expr
   | NotEquals Expr Expr
+  | FunCall Ident [Expr]
+  | MethCall Expr Expr
   deriving (Eq, Show)
 
 data Decl
@@ -36,6 +38,7 @@ data Stmt
   | IfThenElse Expr Body (Maybe Body)
   | ExprStmt Expr
   | WhileStmt Expr Body
+  | Return Expr
   deriving (Eq, Show)
 
 data Program = Program [Decl]

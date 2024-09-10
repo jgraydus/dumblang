@@ -1,24 +1,21 @@
 module Lib where
 
 import Ast
+import Data.Text.IO qualified as T
+import Lexer
 import Parser
-import System.Environment (getArgs)
-import System.Exit (exitFailure)
-
-execute :: Program -> IO ()
-execute _ = pure ()
+import Text.Megaparsec
+-- import System.Environment (getArgs)
+-- import System.Exit (exitFailure)
 
 run :: IO ()
 run = do
-  args <- getArgs
-  case args of
-    [] -> do
-      putStrLn "please provide a path to the program as the first argument"
-      exitFailure
-    (path : _) -> do
-      putStrLn "DUMBLANG 0.1"
-      txt <- readFile path
-      let program = undefined -- parse txt
-      execute program
-      putStrLn "DONE"
+  s <- T.readFile "examples/fib.dumb"
+  case parse tokenLexer "" s of
+    Left _ -> error "lexer failed"
+    Right t -> do
+      case parse programP "" t of
+        Left e -> print e
+        Right r -> print r
+
 

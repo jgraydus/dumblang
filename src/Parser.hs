@@ -10,23 +10,34 @@ import Text.Megaparsec
 
 type Parser = Parsec Void [Tok]
 
+lParen :: Parser Tok
+lParen = single $ PuncT ParenL
+
+rParen :: Parser Tok
+rParen = single $ PuncT ParenR
+
+lBrace :: Parser Tok
+lBrace = single $ PuncT BraceL
+
+rBrace :: Parser Tok
+rBrace = single $ PuncT BraceR
+
+comma :: Parser Tok
+comma = single $ PuncT Comma
+
+dot :: Parser Tok
+dot = single $ PuncT Dot
+
 identP :: Parser Ident
 identP = token m Set.empty
   where m = \case IdentT i -> Just i; _ -> Nothing
 
 paramsP :: Parser Params
-paramsP = between left right p <|> pure []
-  where
-    left = single $ PuncT ParenL
-    right = single $ PuncT ParenR
-    comma = single $ PuncT Comma
-    p = identP `sepBy` comma
+paramsP = between lParen rParen p <|> pure []
+  where p = identP `sepBy` comma
 
 bodyP :: Parser Body
-bodyP = between left right (many stmtP)
-  where
-    left = single $ PuncT BraceL
-    right = single $ PuncT BraceR
+bodyP = between lBrace rBrace (many stmtP)
 
 ifThenElseP :: Parser Stmt
 ifThenElseP = do
@@ -45,19 +56,27 @@ whileP = (single $ KeywordT WhileK) >> WhileStmt <$> exprP <*> bodyP
 stmtP :: Parser Stmt
 stmtP = choice
   [ DeclStmt <$> declP
-  , Assignment <$> identP <*> ((single $ PuncT Equal) >> exprP)
+  , try $ Assignment <$> identP <*> ((single $ PuncT Assign) >> exprP)
   , ifThenElseP
   , whileP
   , ExprStmt <$> exprP
+  , Return <$> ((single $ KeywordT ReturnK) >> exprP)
   ]
+
+argsP :: Parser [Expr]
+argsP = between lParen rParen (exprP `sepBy` comma)
+
+funCallP :: Parser Expr
+funCallP = FunCall <$> identP <*> argsP
 
 termP :: Parser Expr
 termP = choice
-  [ Number <$> token (\case NumberLitT n -> Just n; _ -> Nothing) Set.empty
+  [ try funCallP
+  , Number <$> token (\case NumberLitT n -> Just n; _ -> Nothing) Set.empty
   , Str <$> token (\case StringLitT s -> Just s; _ -> Nothing) Set.empty
   , Boolean <$> token (\case BooleanLitT b -> Just b; _ -> Nothing) Set.empty
   , Id <$> identP
-  , between (single $ PuncT ParenL) (single $ PuncT ParenR) exprP
+  , between lParen rParen exprP
   ]
 
 exprP :: Parser Expr
@@ -65,20 +84,21 @@ exprP = makeExprParser termP operatorTable
 
 operatorTable :: [[Operator Parser Expr]]
 operatorTable =
-  [ [ Prefix $ Negate <$ p Minus
+  [ [ Prefix $ Negate <$ p Hyphen
+    , InfixL $ MethCall <$ dot
     ]
-  , [ InfixL $ Mult <$ p Mul
-    , InfixL $ Div <$ p Divide
+  , [ InfixL $ Mult <$ p Asterix
+    , InfixL $ Div <$ p Slash
     ]
-  , [ InfixL $ Add <$ p Plus
-    , InfixL $ Sub <$ p Minus
+  , [ InfixL $ Add <$ p Cross
+    , InfixL $ Sub <$ p Hyphen
     ]
   , [ InfixL $ GreaterThan <$ p AngleR
-    , InfixL $ GreaterThanOrEquals <$ (p AngleR >> p Equal)
+    , InfixL $ GreaterThanOrEquals <$ p GTE
     , InfixL $ LessThan <$ p AngleL
-    , InfixL $ LessThanOrEquals <$ (p AngleL >> p Equal)
-    , InfixL $ Equals <$ (p Equal >> p Equal)
-    , InfixL $ NotEquals <$ (p Bang >> p Equal)
+    , InfixL $ LessThanOrEquals <$ p LTE
+    , InfixL $ Equals <$ p Equ
+    , InfixL $ NotEquals <$ (p NE)
     ]
   ]
   where
@@ -88,7 +108,7 @@ operatorTable =
 declP :: Parser Decl
 declP = v <|> s
   where
-    v = single (KeywordT VarK) >> (Var <$> identP <*> optional ((single $ PuncT Equal) >> exprP))
+    v = single (KeywordT VarK) >> (Var <$> identP <*> optional ((single $ PuncT Assign) >> exprP))
     s = single (KeywordT DefK) >> (Subroutine <$> identP <*> paramsP <*> bodyP)
 
 programP :: Parser Program
