@@ -7,13 +7,8 @@ type Ident = Text
 type Params = [Ident]
 type Body = [Stmt]
 
-data Expr
-  = Number Scientific
-  | Str Text
-  | Boolean Bool
-  | Id Ident
-  | Negate Expr
-  | Add Expr Expr
+data BinOp
+  = Add Expr Expr
   | Sub Expr Expr
   | Mult Expr Expr
   | Div Expr Expr
@@ -23,8 +18,25 @@ data Expr
   | LessThanOrEquals Expr Expr
   | Equals Expr Expr
   | NotEquals Expr Expr
-  | FunCall Ident [Expr]
-  | MethCall Expr Expr
+  deriving (Eq, Show)
+
+data Lit
+  = Number Scientific
+  | Str Text
+  | Boolean Bool
+  deriving (Eq, Show)
+
+data Inv
+  = SubR Ident [Expr]
+  | Met Expr Expr
+  deriving (Eq, Show)
+
+data Expr
+  = Id Ident
+  | Literal Lit
+  | Negate Expr
+  | BinaryOp BinOp
+  | Invoke Inv
   deriving (Eq, Show)
 
 data Decl

@@ -3,6 +3,7 @@ module Parser where
 import Ast
 import Control.Monad.Combinators
 import Control.Monad.Combinators.Expr
+import Data.Functor (($>))
 import Data.Set qualified as Set
 import Data.Void
 import Lexer.Internal
@@ -66,15 +67,17 @@ stmtP = choice
 argsP :: Parser [Expr]
 argsP = between lParen rParen (exprP `sepBy` comma)
 
-funCallP :: Parser Expr
-funCallP = FunCall <$> identP <*> argsP
+litP :: Parser Expr
+litP = Literal <$> choice
+  [ Number <$> token (\case NumberLitT n -> Just n; _ -> Nothing) Set.empty
+  , Str <$> token (\case StringLitT s -> Just s; _ -> Nothing) Set.empty
+  , Boolean <$> token (\case BooleanLitT b -> Just b; _ -> Nothing) Set.empty
+  ]
 
 termP :: Parser Expr
 termP = choice
-  [ try funCallP
-  , Number <$> token (\case NumberLitT n -> Just n; _ -> Nothing) Set.empty
-  , Str <$> token (\case StringLitT s -> Just s; _ -> Nothing) Set.empty
-  , Boolean <$> token (\case BooleanLitT b -> Just b; _ -> Nothing) Set.empty
+  [ try $ Invoke <$> (SubR <$> identP <*> argsP)
+  , litP
   , Id <$> identP
   , between lParen rParen exprP
   ]
@@ -84,21 +87,21 @@ exprP = makeExprParser termP operatorTable
 
 operatorTable :: [[Operator Parser Expr]]
 operatorTable =
-  [ [ Prefix $ Negate <$ p Hyphen
-    , InfixL $ MethCall <$ dot
+  [ [ Prefix $ p Hyphen $> Negate
+    , InfixL $ dot      $> \a b -> Invoke $ Met a b
     ]
-  , [ InfixL $ Mult <$ p Star
-    , InfixL $ Div <$ p Slash
+  , [ InfixL $ p Star   $> \a b -> BinaryOp $ Mult a b
+    , InfixL $ p Slash  $> \a b -> BinaryOp $ Div a b
     ]
-  , [ InfixL $ Add <$ p Cross
-    , InfixL $ Sub <$ p Hyphen
+  , [ InfixL $ p Cross  $> \a b -> BinaryOp $ Add a b
+    , InfixL $ p Hyphen $> \a b -> BinaryOp $ Sub a b
     ]
-  , [ InfixL $ GreaterThan <$ p AngleR
-    , InfixL $ GreaterThanOrEquals <$ p GTE
-    , InfixL $ LessThan <$ p AngleL
-    , InfixL $ LessThanOrEquals <$ p LTE
-    , InfixL $ Equals <$ p EQU
-    , InfixL $ NotEquals <$ (p NEQU)
+  , [ InfixL $ p AngleR $> \a b -> BinaryOp $ GreaterThan a b
+    , InfixL $ p GTE    $> \a b -> BinaryOp $ GreaterThanOrEquals a b
+    , InfixL $ p AngleL $> \a b -> BinaryOp $ LessThan a b
+    , InfixL $ p LTE    $> \a b -> BinaryOp $ LessThanOrEquals a b
+    , InfixL $ p EQU    $> \a b -> BinaryOp $ Equals a b
+    , InfixL $ p NEQU   $> \a b -> BinaryOp $ NotEquals a b
     ]
   ]
   where
