@@ -33,6 +33,7 @@ library
         Lib,
         Parser,
         Lexer,
+        Lexer.Internal,
     build-depends:
         base,
         containers,

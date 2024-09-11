@@ -6,6 +6,7 @@ import Control.Monad.Combinators.Expr
 import Data.Set qualified as Set
 import Data.Void
 import Lexer
+import Lexer.Internal
 import Text.Megaparsec
 
 type Parser = Parsec Void TokStream
@@ -87,7 +88,7 @@ operatorTable =
   [ [ Prefix $ Negate <$ p Hyphen
     , InfixL $ MethCall <$ dot
     ]
-  , [ InfixL $ Mult <$ p Asterix
+  , [ InfixL $ Mult <$ p Star
     , InfixL $ Div <$ p Slash
     ]
   , [ InfixL $ Add <$ p Cross
@@ -97,8 +98,8 @@ operatorTable =
     , InfixL $ GreaterThanOrEquals <$ p GTE
     , InfixL $ LessThan <$ p AngleL
     , InfixL $ LessThanOrEquals <$ p LTE
-    , InfixL $ Equals <$ p Equ
-    , InfixL $ NotEquals <$ (p NE)
+    , InfixL $ Equals <$ p EQU
+    , InfixL $ NotEquals <$ (p NEQU)
     ]
   ]
   where
