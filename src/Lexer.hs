@@ -51,8 +51,4 @@ lexer = do
   pure $ TokStream { inner = toks <> [end], source }
   where
     tokenParsers = map withPos [ numberLit, keyword, punc, ident, stringLit, booleanLit ]
-    withPos p = do
-      sourcePos <- pstateSourcePos . statePosState <$> getParserState
-      result <- p
-      pure (result, sourcePos)
 

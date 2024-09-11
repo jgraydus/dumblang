@@ -5,7 +5,6 @@ import Control.Monad.Combinators
 import Control.Monad.Combinators.Expr
 import Data.Set qualified as Set
 import Data.Void
-import Lexer
 import Lexer.Internal
 import Text.Megaparsec
 

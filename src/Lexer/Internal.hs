@@ -1,10 +1,6 @@
 module Lexer.Internal where
 
-import Control.Monad.Combinators
 import Data.Foldable (toList)
-import Data.Functor (($>))
-import Data.List.NonEmpty (nonEmpty)
-import Data.Proxy
 import Data.Scientific (Scientific)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -78,7 +74,17 @@ data Tok
   | NumberLitT Scientific
   | BooleanLitT Bool
   | EOF
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord)
+
+instance Show Tok where
+  show = \case
+    KeywordT k -> show k
+    PuncT p -> show p
+    IdentT t -> T.unpack t
+    StringLitT t -> show t
+    NumberLitT n -> show n
+    BooleanLitT b -> show b
+    EOF -> "EOF" 
 
 tokSize :: Tok -> Pos
 tokSize = \case
@@ -89,6 +95,12 @@ tokSize = \case
   NumberLitT n -> mkPos . length . show $ n
   BooleanLitT b -> mkPos $ if b then 4 else 5
   EOF -> mkPos 0
+
+withPos :: Lexer a -> Lexer (a, SourcePos)
+withPos p = do
+  sourcePos <- getSourcePos
+  result <- p
+  pure (result, sourcePos)
 
 data TokStream = TokStream
   { inner :: [(Tok, SourcePos)]
@@ -120,29 +132,21 @@ instance Stream TokStream where
     in  (map fst xs, TokStream { inner = ys, source})
 
 instance VisualStream TokStream where
-  showTokens _ = show . toList  -- TODO fix
+  showTokens _ = show . toList
 
 instance TraversableStream TokStream where
   reachOffset o ps = (displayLine, newPosState)
     where
       TokStream { inner, source } = ps.pstateInput
       (before, after) = splitAt (o - ps.pstateOffset) inner
-      charsConsumed = case nonEmpty before of
-        Nothing -> 0
-        Just ne -> tokensLength (Proxy @TokStream) (fmap fst ne)
-      (beforeTxt, afterTxt) = T.splitAt charsConsumed source
-      preLine = T.takeWhileEnd (/= '\n') beforeTxt
-      restOfLine = T.takeWhile (/= '\n') afterTxt
       newSourcePos = case (after, inner) of
         ([], [])   -> ps.pstateSourcePos
         ([], ts)   -> snd (last ts)
         ((x:_), _) -> snd x
-      sameLine = newSourcePos.sourceLine == ps.pstateSourcePos.sourceLine
-      prefix = if sameLine then T.pack ps.pstateLinePrefix <> preLine else preLine
-      displayLine = Just $ T.unpack $ prefix <> restOfLine
-      newPosState = ps { pstateInput = TokStream { inner = after, source = afterTxt }
-                       , pstateOffset = max ps.pstateOffset o
+      displayLine = Just . T.unpack $ (T.lines source) !! (unPos newSourcePos.sourceLine - 1)
+      newPosState = ps { pstateInput = TokStream { inner = after, source }
+                       , pstateOffset = ps.pstateOffset + length before
                        , pstateSourcePos = newSourcePos
-                       , pstateLinePrefix = T.unpack prefix
+                       , pstateLinePrefix = ""
                        }
 

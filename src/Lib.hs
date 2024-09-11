@@ -14,9 +14,6 @@ run = do
     Left e -> do
       putStrLn (errorBundlePretty e)
       exitFailure
-    Right t -> do
-      case parse programP "" t of
-        Left e -> putStrLn (errorBundlePretty e)
-        Right r -> print r
+    Right t -> parseTest programP t
 
 
