@@ -8,7 +8,7 @@ import Data.Void
 import Lexer
 import Text.Megaparsec
 
-type Parser = Parsec Void [Tok]
+type Parser = Parsec Void TokStream
 
 lParen :: Parser Tok
 lParen = single $ PuncT ParenL
@@ -46,7 +46,7 @@ ifThenElseP = do
   _ <- kw ThenK
   a <- bodyP
   b <- optional (kw ElseK >> bodyP)
-  pure $ IfThenElse cond a b 
+  pure $ IfThenElse cond a b
   where
     kw = single . KeywordT
 
@@ -112,5 +112,8 @@ declP = v <|> s
     s = single (KeywordT DefK) >> (Subroutine <$> identP <*> paramsP <*> bodyP)
 
 programP :: Parser Program
-programP = Program <$> many declP
+programP = Program <$> do
+  ds <- many declP
+  _ <- single EOF
+  pure ds
 

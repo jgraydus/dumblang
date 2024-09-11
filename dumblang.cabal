@@ -14,7 +14,8 @@ common common
         DuplicateRecordFields,
         LambdaCase,
         OverloadedRecordDot,
-        OverloadedStrings
+        OverloadedStrings,
+        TypeFamilies,
     default-language: GHC2021
 
 executable dumblang-exe
