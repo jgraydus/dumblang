@@ -85,23 +85,26 @@ termP = choice
 exprP :: Parser Expr
 exprP = makeExprParser termP operatorTable
 
+(.:) :: (r -> s) -> (a -> b -> r) -> a -> b -> s
+f .: g = \a b -> f (g a b)
+
 operatorTable :: [[Operator Parser Expr]]
 operatorTable =
   [ [ Prefix $ p Hyphen $> Negate
-    , InfixL $ dot      $> \a b -> Invoke $ Met a b
+    , InfixL $ dot      $> Invoke .: Met
     ]
-  , [ InfixL $ p Star   $> \a b -> BinaryOp $ Mult a b
-    , InfixL $ p Slash  $> \a b -> BinaryOp $ Div a b
+  , [ InfixL $ p Star   $> BinaryOp .: Mult
+    , InfixL $ p Slash  $> BinaryOp .: Div
     ]
-  , [ InfixL $ p Cross  $> \a b -> BinaryOp $ Add a b
-    , InfixL $ p Hyphen $> \a b -> BinaryOp $ Sub a b
+  , [ InfixL $ p Cross  $> BinaryOp .: Add
+    , InfixL $ p Hyphen $> BinaryOp .: Sub
     ]
-  , [ InfixL $ p AngleR $> \a b -> BinaryOp $ GreaterThan a b
-    , InfixL $ p GTE    $> \a b -> BinaryOp $ GreaterThanOrEquals a b
-    , InfixL $ p AngleL $> \a b -> BinaryOp $ LessThan a b
-    , InfixL $ p LTE    $> \a b -> BinaryOp $ LessThanOrEquals a b
-    , InfixL $ p EQU    $> \a b -> BinaryOp $ Equals a b
-    , InfixL $ p NEQU   $> \a b -> BinaryOp $ NotEquals a b
+  , [ InfixL $ p AngleR $> BinaryOp .: GreaterThan
+    , InfixL $ p GTE    $> BinaryOp .: GreaterThanOrEquals
+    , InfixL $ p AngleL $> BinaryOp .: LessThan
+    , InfixL $ p LTE    $> BinaryOp .: LessThanOrEquals
+    , InfixL $ p EQU    $> BinaryOp .: Equals
+    , InfixL $ p NEQU   $> BinaryOp .: NotEquals
     ]
   ]
   where
