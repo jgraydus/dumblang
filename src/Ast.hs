@@ -28,7 +28,7 @@ data Lit
 
 data Inv
   = SubR Ident [Expr]
-  | Met Expr Expr
+  | Met Expr Ident [Expr]
   deriving (Eq, Show)
 
 data Expr
@@ -37,6 +37,8 @@ data Expr
   | Negate Expr
   | BinaryOp BinOp
   | Invoke Inv
+  | Array [Expr]
+  | Index Expr Expr
   deriving (Eq, Show)
 
 data Decl

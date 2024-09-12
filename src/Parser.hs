@@ -23,6 +23,12 @@ lBrace = single $ PuncT BraceL
 rBrace :: Parser Tok
 rBrace = single $ PuncT BraceR
 
+lBracket :: Parser Tok
+lBracket = single $ PuncT BracketL
+
+rBracket :: Parser Tok
+rBracket = single $ PuncT BracketR
+
 comma :: Parser Tok
 comma = single $ PuncT Comma
 
@@ -74,12 +80,16 @@ litP = Literal <$> choice
   , Boolean <$> token (\case BooleanLitT b -> Just b; _ -> Nothing) Set.empty
   ]
 
+arrayP :: Parser Expr
+arrayP = Array <$> between lBracket rBracket (exprP `sepBy` comma)
+
 termP :: Parser Expr
 termP = choice
   [ try $ Invoke <$> (SubR <$> identP <*> argsP)
   , litP
   , Id <$> identP
   , between lParen rParen exprP
+  , arrayP
   ]
 
 exprP :: Parser Expr
@@ -91,7 +101,8 @@ f .: g = \a b -> f (g a b)
 operatorTable :: [[Operator Parser Expr]]
 operatorTable =
   [ [ Prefix $ p Hyphen $> Negate
-    , InfixL $ dot      $> Invoke .: Met
+    , Postfix $ (foldr1 (flip (.)) <$> some ((\a b e -> Invoke $ Met e a b) <$> (dot >> identP) <*> argsP))
+    , Postfix $ flip Index <$> between lBracket rBracket exprP
     ]
   , [ InfixL $ p Star   $> BinaryOp .: Mult
     , InfixL $ p Slash  $> BinaryOp .: Div

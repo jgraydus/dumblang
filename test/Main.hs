@@ -13,6 +13,10 @@ main = hspec $ parallel $ do
 
   let lParen_ = PuncT ParenL
       rParen_ = PuncT ParenR
+      lBracket_ = PuncT BracketL
+      rBracket_ = PuncT BracketR
+      comma_ = PuncT Comma
+      dot_ = PuncT Dot
 
   describe "lexer" $ do
 
@@ -34,8 +38,8 @@ main = hspec $ parallel $ do
       specify "<=" $ parse punc "" "<=" `shouldParse` PuncT LTE
       specify ">"  $ parse punc "" ">"  `shouldParse` PuncT AngleR
       specify ">=" $ parse punc "" ">=" `shouldParse` PuncT GTE
-      specify "."  $ parse punc "" "."  `shouldParse` PuncT Dot
-      specify ","  $ parse punc "" ","  `shouldParse` PuncT Comma
+      specify "."  $ parse punc "" "."  `shouldParse` dot_
+      specify ","  $ parse punc "" ","  `shouldParse` comma_
       specify "="  $ parse punc "" "="  `shouldParse` PuncT Assign
       specify "==" $ parse punc "" "==" `shouldParse` PuncT EQU
       specify "+"  $ parse punc "" "+"  `shouldParse` PuncT Cross
@@ -77,7 +81,7 @@ main = hspec $ parallel $ do
         litbool_ = Literal . Boolean
         litstr_ = Literal . Str
         subR_ a b = Invoke $ SubR a b
-        met_ a b = Invoke $ Met a b
+        met_ a b c = Invoke $ Met a b c
 
     describe "identP" $ do
       specify "identifier" $ parse' identP [IdentT "foo"] `shouldParse` "foo"
@@ -87,7 +91,7 @@ main = hspec $ parallel $ do
       specify "empty parameter list" $ parse' paramsP [lParen_, rParen_] `shouldParse` []
       specify "single parameter" $ parse' paramsP [lParen_, IdentT "foo", rParen_] `shouldParse` ["foo"]
       specify "multiple parameters" $
-        parse' paramsP [lParen_, IdentT "foo", PuncT Comma, IdentT "bar", PuncT Comma, IdentT "baz", rParen_]
+        parse' paramsP [lParen_, IdentT "foo", comma_, IdentT "bar", comma_, IdentT "baz", rParen_]
         `shouldParse`
         ["foo", "bar", "baz"]
     
@@ -127,7 +131,7 @@ main = hspec $ parallel $ do
       specify "x" $ parse' termP [ IdentT "x" ] `shouldParse` Id "x"
       specify "(42)" $ parse' termP [ lParen_, NumberLitT 42, rParen_ ] `shouldParse` (litnum_ 42)
       specify "foo(42, x)" $ parse' exprP [ IdentT "foo", lParen_, NumberLitT 42
-                                            , PuncT Comma, IdentT "x", rParen_ ]
+                                            , comma_, IdentT "x", rParen_ ]
         `shouldParse` subR_ "foo" [litnum_ 42, Id "x"]
 
     describe "exprP" $ do
@@ -158,8 +162,14 @@ main = hspec $ parallel $ do
         `shouldParse` (e_ (litnum_ 42) (litnum_ 73))
       specify "42 != 73" $ parse' exprP [ NumberLitT 42, PuncT NEQU, NumberLitT 73 ]
         `shouldParse` (ne_ (litnum_ 42) (litnum_ 73))
-      specify "foo.bar()" $ parse' exprP [ IdentT "foo", PuncT Dot, IdentT "bar", lParen_, rParen_ ]
-        `shouldParse` met_ (Id "foo") (subR_ "bar" [])
+
+    describe "method invocation" $ do
+      specify "foo.bar()" $ parse' exprP [ IdentT "foo", dot_, IdentT "bar", lParen_, rParen_ ]
+        `shouldParse` met_ (Id "foo") "bar" []
+      specify "foo.get().bar(1)" $
+        parse' exprP [ IdentT "foo", dot_, IdentT "get", lParen_, rParen_
+                     , dot_, IdentT "bar", lParen_, NumberLitT 1, rParen_ ]
+        `shouldParse` met_ (met_ (Id "foo") "get" []) "bar" [litnum_ 1]
 
     describe "stmtP" $ do
       specify "var x" $ parse' stmtP [ KeywordT VarK, IdentT "x" ]
@@ -170,4 +180,12 @@ main = hspec $ parallel $ do
         `shouldParse` Assignment "x" (add_ (Id "x") (litnum_ 1))
       specify "return 42" $ parse' stmtP [ KeywordT ReturnK, NumberLitT 42 ]
         `shouldParse` Return (litnum_ 42)
+
+    describe "array" $ do
+      specify "[]" $ parse' exprP [ lBracket_, rBracket_ ] `shouldParse` Array []
+      specify "[x]" $ parse' exprP [ lBracket_, IdentT "x", rBracket_ ] `shouldParse` Array [ Id "x" ]
+      specify "[x, y]" $ parse' exprP [ lBracket_, IdentT "x", comma_, IdentT "y", rBracket_ ]
+        `shouldParse` Array [ Id "x", Id "y" ]
+      specify "foo[42]" $ parse' exprP [ IdentT "foo", lBracket_, NumberLitT 42, rBracket_ ]
+        `shouldParse` Index (Id "foo") (litnum_ 42)
 
