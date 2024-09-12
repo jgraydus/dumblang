@@ -35,6 +35,12 @@ comma = single $ PuncT Comma
 dot :: Parser Tok
 dot = single $ PuncT Dot
 
+ass :: Parser Tok
+ass = single $ PuncT Assign
+
+ret :: Parser Tok
+ret = single $ KeywordT ReturnK
+
 identP :: Parser Ident
 identP = token m Set.empty
   where m = \case IdentT i -> Just i; _ -> Nothing
@@ -60,14 +66,20 @@ ifThenElseP = do
 whileP :: Parser Stmt
 whileP = (single $ KeywordT WhileK) >> WhileStmt <$> exprP <*> bodyP
 
+assignmentP :: Parser Stmt
+assignmentP = Assignment <$> (try a <|> i) <*> (ass >> exprP)
+  where
+    a = ArrLVal <$> identP <*> between lBracket rBracket exprP
+    i = IdLVal <$> identP
+
 stmtP :: Parser Stmt
 stmtP = choice
   [ DeclStmt <$> declP
-  , try $ Assignment <$> identP <*> ((single $ PuncT Assign) >> exprP)
+  , try assignmentP
   , ifThenElseP
   , whileP
   , ExprStmt <$> exprP
-  , Return <$> ((single $ KeywordT ReturnK) >> exprP)
+  , Return <$> (ret >> exprP)
   ]
 
 argsP :: Parser [Expr]

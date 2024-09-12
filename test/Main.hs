@@ -175,9 +175,11 @@ main = hspec $ parallel $ do
       specify "var x" $ parse' stmtP [ KeywordT VarK, IdentT "x" ]
         `shouldParse` DeclStmt (Var "x" Nothing)
       specify "x = 42" $ parse' stmtP [ IdentT "x", PuncT Assign, NumberLitT 42 ]
-        `shouldParse` Assignment "x" (litnum_ 42)
+        `shouldParse` Assignment (IdLVal "x") (litnum_ 42)
       specify "x = x + 1" $ parse' stmtP [ IdentT "x", PuncT Assign, IdentT "x", PuncT Cross, NumberLitT 1 ]
-        `shouldParse` Assignment "x" (add_ (Id "x") (litnum_ 1))
+        `shouldParse` Assignment (IdLVal "x") (add_ (Id "x") (litnum_ 1))
+      specify "x[3] = y" $ parse' stmtP [ IdentT "x", lBracket_, NumberLitT 3, rBracket_, PuncT Assign, IdentT "y" ]
+        `shouldParse` Assignment (ArrLVal "x" (litnum_ 3)) (Id "y")
       specify "return 42" $ parse' stmtP [ KeywordT ReturnK, NumberLitT 42 ]
         `shouldParse` Return (litnum_ 42)
 

@@ -46,9 +46,12 @@ data Decl
   | Subroutine Ident Params Body
   deriving (Eq, Show)
 
+data LVal = IdLVal Ident | ArrLVal Ident Expr
+  deriving (Eq, Show)
+
 data Stmt
   = DeclStmt Decl
-  | Assignment Ident Expr
+  | Assignment LVal Expr
   | IfThenElse Expr Body (Maybe Body)
   | ExprStmt Expr
   | WhileStmt Expr Body
