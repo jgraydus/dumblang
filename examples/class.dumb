@@ -1,0 +1,13 @@
+
+class foo {
+  var x
+  var y
+
+  def method {
+  }
+}
+
+def main {
+  var foo = Foo { x = 42, y = "bar" }
+}
+

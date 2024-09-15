@@ -39,6 +39,7 @@ data Expr
   | Invoke Inv
   | Array [Expr]
   | Index Expr Expr
+  | Object Ident [(Ident, Expr)]
   deriving (Eq, Show)
 
 data Decl
@@ -58,6 +59,12 @@ data Stmt
   | Return Expr
   deriving (Eq, Show)
 
-data Program = Program [Decl]
+data TopLevelDecl
+  = TLVar Ident
+  | TLSubroutine Ident Params Body
+  | ClassDecl Ident [Decl]
+  deriving (Eq, Show)
+
+data Program = Program [TopLevelDecl]
   deriving (Eq, Show)
 

@@ -20,7 +20,7 @@ lexeme :: Lexer a -> Lexer a
 lexeme = L.lexeme sc
 
 data Keyword
-  = VarK | DefK | WhileK | IfK | ThenK | ElseK | ReturnK
+  = VarK | DefK | WhileK | IfK | ThenK | ElseK | ReturnK | ClassK
   deriving (Bounded, Enum, Eq, Ord)
 
 instance Show Keyword where
@@ -32,6 +32,7 @@ instance Show Keyword where
     ThenK   -> "then"
     ElseK   -> "else"
     ReturnK -> "return"
+    ClassK  -> "class"
 
 keywordSize :: Keyword -> Pos
 keywordSize = mkPos . length . show

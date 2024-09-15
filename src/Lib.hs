@@ -12,6 +12,7 @@ examples :: [FilePath]
 examples =
   [ "examples/fib.dumb"
   , "examples/primes.dumb"
+  , "examples/class.dumb"
   ]
 
 run :: FilePath -> IO ()

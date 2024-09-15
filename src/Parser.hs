@@ -41,6 +41,15 @@ ass = single $ PuncT Assign
 ret :: Parser Tok
 ret = single $ KeywordT ReturnK
 
+var :: Parser Tok
+var = single $ KeywordT VarK
+
+def :: Parser Tok
+def = single $ KeywordT DefK
+
+clss :: Parser Tok
+clss  = single $ KeywordT ClassK
+
 identP :: Parser Ident
 identP = token m Set.empty
   where m = \case IdentT i -> Just i; _ -> Nothing
@@ -95,9 +104,16 @@ litP = Literal <$> choice
 arrayP :: Parser Expr
 arrayP = Array <$> between lBracket rBracket (exprP `sepBy` comma)
 
+objectP :: Parser Expr
+objectP = Object <$> identP <*> objectBodyP
+  where
+    objectBodyP = between lBrace rBrace (assignP `sepBy` comma)
+    assignP = (,) <$> identP <*> (ass >> exprP)
+
 termP :: Parser Expr
 termP = choice
   [ try $ Invoke <$> (SubR <$> identP <*> argsP)
+  , try $ objectP
   , litP
   , Id <$> identP
   , between lParen rParen exprP
@@ -137,12 +153,21 @@ operatorTable =
 declP :: Parser Decl
 declP = v <|> s
   where
-    v = single (KeywordT VarK) >> (Var <$> identP <*> optional ((single $ PuncT Assign) >> exprP))
-    s = single (KeywordT DefK) >> (Subroutine <$> identP <*> paramsP <*> bodyP)
+    v = var >> (Var <$> identP <*> optional ((single $ PuncT Assign) >> exprP))
+    s = def >> (Subroutine <$> identP <*> paramsP <*> bodyP)
+
+classP :: Parser TopLevelDecl
+classP = clss >> ClassDecl <$> identP <*> between lBrace rBrace (many declP)
+
+topLevelDeclP :: Parser TopLevelDecl
+topLevelDeclP = v <|> s <|> classP
+  where
+    v = var >> (TLVar <$> identP)
+    s = def >> (TLSubroutine <$> identP <*> paramsP <*> bodyP)
 
 programP :: Parser Program
 programP = Program <$> do
-  ds <- many declP
+  ds <- many topLevelDeclP
   _ <- single EOF
   pure ds
 
