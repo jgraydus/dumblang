@@ -5,7 +5,6 @@ import Data.Text.IO qualified as T
 import Lexer
 import Parser
 import Text.Megaparsec
--- import System.Environment (getArgs)
 import System.Exit (exitFailure)
 
 examples :: [FilePath]
@@ -22,7 +21,7 @@ run example = do
     Left e -> do
       putStrLn (errorBundlePretty e)
       exitFailure
-    Right t -> parseTest programP t
+    Right t -> parseTest (programP @(Int,Int)) t
 
 runAll :: IO ()
 runAll = forM_ examples $ \example -> do

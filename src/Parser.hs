@@ -3,13 +3,23 @@ module Parser where
 import Ast
 import Control.Monad.Combinators
 import Control.Monad.Combinators.Expr
-import Data.Functor (($>))
 import Data.Set qualified as Set
 import Data.Void
 import Lexer.Internal
 import Text.Megaparsec
 
 type Parser = Parsec Void TokStream
+
+class GetPos a where
+  pos :: Parser a
+
+instance GetPos () where
+  pos = pure ()
+
+instance GetPos (Int,Int) where
+  pos = do
+    sp <- getSourcePos
+    pure (unPos sp.sourceLine, unPos sp.sourceColumn)
 
 lParen :: Parser Tok
 lParen = single $ PuncT ParenL
@@ -58,114 +68,118 @@ paramsP :: Parser Params
 paramsP = between lParen rParen p <|> pure []
   where p = identP `sepBy` comma
 
-bodyP :: Parser Body
+bodyP :: GetPos a => Parser (Body a)
 bodyP = between lBrace rBrace (many stmtP)
 
-ifThenElseP :: Parser Stmt
+ifThenElseP :: GetPos a => Parser (Stmt a)
 ifThenElseP = do
+  sp <- pos
   _ <- kw IfK
   cond <- exprP
   _ <- kw ThenK
   a <- bodyP
   b <- optional (kw ElseK >> bodyP)
-  pure $ IfThenElse cond a b
+  pure $ IfThenElse sp cond a b
   where
     kw = single . KeywordT
 
-whileP :: Parser Stmt
-whileP = (single $ KeywordT WhileK) >> WhileStmt <$> exprP <*> bodyP
+whileP :: GetPos a => Parser (Stmt a)
+whileP = (single $ KeywordT WhileK) >> WhileStmt <$> pos <*> exprP <*> bodyP
 
-assignmentP :: Parser Stmt
-assignmentP = Assignment <$> (try a <|> i) <*> (ass >> exprP)
+assignmentP :: GetPos a => Parser (Stmt a)
+assignmentP = Assignment <$> pos <*> (try a <|> i) <*> (ass >> exprP)
   where
-    a = ArrLVal <$> identP <*> between lBracket rBracket exprP
-    i = IdLVal <$> identP
+    a = ArrLVal <$> pos <*> identP <*> between lBracket rBracket exprP
+    i = IdLVal <$> pos <*> identP
 
-stmtP :: Parser Stmt
+stmtP :: GetPos a => Parser (Stmt a)
 stmtP = choice
-  [ DeclStmt <$> declP
+  [ DeclStmt <$> pos <*> declP
   , try assignmentP
   , ifThenElseP
   , whileP
-  , ExprStmt <$> exprP
-  , Return <$> (ret >> exprP)
+  , ExprStmt <$> pos <*> exprP
+  , Return <$> pos <*> (ret >> exprP)
   ]
 
-argsP :: Parser [Expr]
+argsP :: GetPos a => Parser [Expr a]
 argsP = between lParen rParen (exprP `sepBy` comma)
 
-litP :: Parser Expr
-litP = Literal <$> choice
-  [ Number <$> token (\case NumberLitT n -> Just n; _ -> Nothing) Set.empty
-  , Str <$> token (\case StringLitT s -> Just s; _ -> Nothing) Set.empty
-  , Boolean <$> token (\case BooleanLitT b -> Just b; _ -> Nothing) Set.empty
-  ]
+litP :: GetPos a => Parser (Expr a)
+litP = do
+  p <- pos
+  Literal p <$> choice
+    [ Number p <$> token (\case NumberLitT n -> Just n; _ -> Nothing) Set.empty
+    , Str p <$> token (\case StringLitT s -> Just s; _ -> Nothing) Set.empty
+    , Boolean p <$> token (\case BooleanLitT b -> Just b; _ -> Nothing) Set.empty
+    ]
 
-arrayP :: Parser Expr
-arrayP = Array <$> between lBracket rBracket (exprP `sepBy` comma)
+arrayP :: GetPos a => Parser (Expr a)
+arrayP = Array <$> pos <*> between lBracket rBracket (exprP `sepBy` comma)
 
-objectP :: Parser Expr
-objectP = Object <$> identP <*> objectBodyP
+objectP :: GetPos a => Parser (Expr a)
+objectP = Object <$> pos <*> identP <*> objectBodyP
   where
     objectBodyP = between lBrace rBrace (assignP `sepBy` comma)
     assignP = (,) <$> identP <*> (ass >> exprP)
 
-termP :: Parser Expr
+termP :: GetPos a => Parser (Expr a)
 termP = choice
-  [ try $ Invoke <$> (SubR <$> identP <*> argsP)
+  [ try $ Invoke <$> pos <*> (SubR <$> pos <*> identP <*> argsP)
   , try $ objectP
   , litP
-  , Id <$> identP
+  , Id <$> pos <*> identP
   , between lParen rParen exprP
   , arrayP
   ]
 
-exprP :: Parser Expr
+exprP :: GetPos a => Parser (Expr a)
 exprP = makeExprParser termP operatorTable
 
-(.:) :: (r -> s) -> (a -> b -> r) -> a -> b -> s
-f .: g = \a b -> f (g a b)
+(.*.) :: (sp -> op -> t) -> (e1 -> e2 -> op) -> sp -> e1 -> e2 -> t
+f .*. g = \sp e1 e2 -> f sp (g e1 e2)
 
-operatorTable :: [[Operator Parser Expr]]
+operatorTable :: GetPos a => [[Operator Parser (Expr a)]]
 operatorTable =
-  [ [ Prefix $ p Hyphen $> Negate
-    , Postfix $ (foldr1 (flip (.)) <$> some ((\a b e -> Invoke $ Met e a b) <$> (dot >> identP) <*> argsP))
-    , Postfix $ flip Index <$> between lBracket rBracket exprP
+  [ [ Prefix $ Negate <$> (pos <* p Hyphen)
+    , Postfix $ (foldr1 (flip (.))
+              <$> some ((\sp a b e -> Invoke sp $ Met sp e a b) <$> pos <*> (dot >> identP) <*> argsP))
+    , Postfix $ (\sp a e -> Index sp e a) <$> pos <*> between lBracket rBracket exprP
     ]
-  , [ InfixL $ p Star   $> BinaryOp .: Mult
-    , InfixL $ p Slash  $> BinaryOp .: Div
+  , [ binaryOp Mult Star
+    , binaryOp Div Slash
     ]
-  , [ InfixL $ p Cross  $> BinaryOp .: Add
-    , InfixL $ p Hyphen $> BinaryOp .: Sub
+  , [ binaryOp Add Cross
+    , binaryOp Sub Hyphen
     ]
-  , [ InfixL $ p AngleR $> BinaryOp .: GreaterThan
-    , InfixL $ p GTE    $> BinaryOp .: GreaterThanOrEquals
-    , InfixL $ p AngleL $> BinaryOp .: LessThan
-    , InfixL $ p LTE    $> BinaryOp .: LessThanOrEquals
-    , InfixL $ p EQU    $> BinaryOp .: Equals
-    , InfixL $ p NEQU   $> BinaryOp .: NotEquals
+  , [ binaryOp GreaterThan AngleR
+    , binaryOp GreaterThanOrEquals GTE
+    , binaryOp LessThan AngleL
+    , binaryOp LessThanOrEquals LTE
+    , binaryOp Equals EQU
+    , binaryOp NotEquals NEQU
     ]
   ]
   where
-    p :: Punc -> Parser Tok
     p = single . PuncT
+    binaryOp ast tok = InfixL $ BinaryOp .*. ast <$> (pos <* p tok)
 
-declP :: Parser Decl
+declP :: GetPos a => Parser (Decl a)
 declP = v <|> s
   where
-    v = var >> (Var <$> identP <*> optional ((single $ PuncT Assign) >> exprP))
-    s = def >> (Subroutine <$> identP <*> paramsP <*> bodyP)
+    v = var >> (Var <$> pos <*> identP <*> optional ((single $ PuncT Assign) >> exprP))
+    s = def >> (Subroutine <$> pos <*> identP <*> paramsP <*> bodyP)
 
-classP :: Parser TopLevelDecl
-classP = clss >> ClassDecl <$> identP <*> between lBrace rBrace (many declP)
+classP :: GetPos a => Parser (TopLevelDecl a)
+classP = clss >> ClassDecl <$> pos <*> identP <*> between lBrace rBrace (many declP)
 
-topLevelDeclP :: Parser TopLevelDecl
+topLevelDeclP :: GetPos a => Parser (TopLevelDecl a)
 topLevelDeclP = v <|> s <|> classP
   where
-    v = var >> (TLVar <$> identP)
-    s = def >> (TLSubroutine <$> identP <*> paramsP <*> bodyP)
+    v = var >> (TLVar <$> pos <*> identP)
+    s = def >> (TLSubroutine <$> pos <*> identP <*> paramsP <*> bodyP)
 
-programP :: Parser Program
+programP :: GetPos a => Parser (Program a)
 programP = Program <$> do
   ds <- many topLevelDeclP
   _ <- single EOF
