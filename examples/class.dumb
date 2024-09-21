@@ -7,6 +7,7 @@ class foo {
 }
 
 def main {
-  var foo = Foo { x = 42, y = "bar" }
+  var foo
+  foo = Foo { x = 42, y = "bar" }
 }
 

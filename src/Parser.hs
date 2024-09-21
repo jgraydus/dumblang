@@ -94,7 +94,7 @@ assignmentP = Assignment <$> pos <*> (try a <|> i) <*> (ass >> exprP)
 
 stmtP :: GetPos a => Parser (Stmt a)
 stmtP = choice
-  [ DeclStmt <$> pos <*> declP
+  [ var >> (VarDecl <$> pos <*> identP)
   , try assignmentP
   , ifThenElseP
   , whileP
@@ -164,20 +164,20 @@ operatorTable =
     p = single . PuncT
     binaryOp ast tok = InfixL $ BinaryOp .*. ast <$> (pos <* p tok)
 
-declP :: GetPos a => Parser (Decl a)
-declP = v <|> s
+classItemP :: GetPos a => Parser (ClassItem a)
+classItemP = member <|> method
   where
-    v = var >> (Var <$> pos <*> identP <*> optional ((single $ PuncT Assign) >> exprP))
-    s = def >> (Subroutine <$> pos <*> identP <*> paramsP <*> bodyP)
+    member = var >> (ClassMember <$> pos <*> identP)
+    method = def >> (ClassMethod <$> pos <*> identP <*> paramsP <*> bodyP)
 
 classP :: GetPos a => Parser (TopLevelDecl a)
-classP = clss >> ClassDecl <$> pos <*> identP <*> between lBrace rBrace (many declP)
+classP = clss >> ClassDecl <$> pos <*> identP <*> between lBrace rBrace (many classItemP)
 
 topLevelDeclP :: GetPos a => Parser (TopLevelDecl a)
 topLevelDeclP = v <|> s <|> classP
   where
-    v = var >> (TLVar <$> pos <*> identP)
-    s = def >> (TLSubroutine <$> pos <*> identP <*> paramsP <*> bodyP)
+    v = var >> (GlobalVar <$> pos <*> identP)
+    s = def >> (Subroutine <$> pos <*> identP <*> paramsP <*> bodyP)
 
 programP :: GetPos a => Parser (Program a)
 programP = Program <$> do

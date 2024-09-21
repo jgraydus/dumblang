@@ -44,18 +44,13 @@ data Expr a
   | Object a Ident [(Ident, Expr a)]
   deriving (Eq, Show)
 
-data Decl a
-  = Var a Ident (Maybe (Expr a))
-  | Subroutine a Ident Params (Body a)
-  deriving (Eq, Show)
-
 data LVal a
   = IdLVal a Ident
   | ArrLVal a Ident (Expr a)
   deriving (Eq, Show)
 
 data Stmt a
-  = DeclStmt a (Decl a)
+  = VarDecl a Ident
   | Assignment a (LVal a) (Expr a)
   | IfThenElse a (Expr a) (Body a) (Maybe (Body a))
   | ExprStmt a (Expr a)
@@ -63,12 +58,17 @@ data Stmt a
   | Return a (Expr a)
   deriving (Eq, Show)
 
-data TopLevelDecl a
-  = TLVar a Ident
-  | TLSubroutine a Ident Params (Body a)
-  | ClassDecl a Ident [Decl a]
+data ClassItem a
+  = ClassMember a Ident
+  | ClassMethod a Ident Params (Body a)
   deriving (Eq, Show)
 
-data Program a = Program [TopLevelDecl a]
+data TopLevelDecl a
+  = GlobalVar a Ident
+  | Subroutine a Ident Params (Body a)
+  | ClassDecl a Ident [ClassItem a]
+  deriving (Eq, Show)
+
+newtype Program a = Program [TopLevelDecl a]
   deriving (Eq, Show)
 
