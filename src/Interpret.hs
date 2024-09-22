@@ -1,8 +1,10 @@
 module Interpret where
 
 import Ast qualified
-import Control.Monad.IO.Class
-import Control.Monad.State
+import Control.Monad (when)
+import Control.Monad.Cont
+import Control.Monad.IO.Class (MonadIO, liftIO)
+import Control.Monad.State (evalStateT, get, MonadState)
 import Data.Foldable (foldl')
 import Data.IORef
 import Data.Map.Strict (Map)
@@ -24,25 +26,49 @@ data Value
   | Object Text (IORef (Map Text Value))
   | Array Int (IOVector Value)
 
-data Subroutine = Subroutine
-
-mkSubroutine :: Text -> [Text] -> [Ast.Stmt a] -> Subroutine
-mkSubroutine = error "TODO"
-
-data ClassDef = ClassDef
-
-mkClassDef :: Text -> [Ast.ClassItem a] -> ClassDef
-mkClassDef = error "TODO"
-
-data Scope = Scope
-  { bindings :: IORef (Map Text Value)
-  , subroutines :: Map Text Subroutine
-  , classDefs :: Map Text ClassDef
-  , parent :: Maybe Scope
+data Subroutine a = Subroutine
+  { name :: Text
+  , params :: [Text]
+  , body :: [Ast.Stmt a]
   }
 
-mkTopLevelScope :: MonadIO m => Ast.Program a -> m Scope
-mkTopLevelScope (Ast.Program decls) = do
+mkSubroutine :: Text -> [Text] -> [Ast.Stmt a] -> Subroutine a
+mkSubroutine name params body = Subroutine { name, params, body }
+
+data ClassDef a = ClassDef
+  { name :: Text
+  , members :: [Text]
+  , methods :: Map Text (Subroutine a)
+  }
+
+mkClassDef :: Text -> [Ast.ClassItem a] -> ClassDef a
+mkClassDef name items = ClassDef { name, members, methods }
+  where
+    members = flip mapMaybe items $ \case
+      Ast.ClassMember _ ident -> Just ident
+      _ -> Nothing
+    methods = Map.fromList $ flip mapMaybe items $ \case
+      Ast.ClassMethod _ ident params body -> Just $ (name, mkSubroutine ident params body)
+      _ -> Nothing 
+
+data Scope a = Scope
+  { bindings :: IORef (Map Text Value)
+  , subroutines :: Map Text (Subroutine a)
+  , classDefs :: Map Text (ClassDef a)
+  , parent :: Maybe (Scope a)
+  }
+
+childScope :: Scope a -> IORef (Map Text Value) -> Scope a
+childScope parent bindings =
+  Scope { bindings, parent = Just parent, subroutines = Map.empty, classDefs = Map.empty }
+
+topLevelScope :: Scope a -> Scope a
+topLevelScope scope = case scope.parent of
+  Nothing -> scope
+  Just parent -> topLevelScope parent
+
+mkTopLevelScope :: MonadIO m => [Ast.TopLevelDecl a] -> m (Scope a)
+mkTopLevelScope decls = do
   bindings <- liftIO $ newIORef bs
   pure $ Scope { bindings, subroutines, classDefs, parent = Nothing }
   where
@@ -59,12 +85,9 @@ mkTopLevelScope (Ast.Program decls) = do
         Ast.ClassDecl _ ident items -> Just (ident, mkClassDef ident items)
         _ -> Nothing
 
-     
+type Interpreter a m = (MonadState (Scope a) m, MonadIO m)
 
-
-type Interpreter m = (MonadState Scope m, MonadIO m)
-
-readVar :: Interpreter m => Text -> m Value
+readVar :: Interpreter a m => Text -> m Value
 readVar name = do
   scope <- get
   go scope
@@ -78,12 +101,12 @@ readVar name = do
             Just parent -> go parent
             Nothing -> error $ Text.unpack ("var [" <> name <> "] is not defined")
 
-defineVar :: Interpreter m => Text -> m ()
+defineVar :: Interpreter a m => Text -> m ()
 defineVar name = do
   scope <- get
   liftIO $ modifyIORef scope.bindings (Map.insert name Null)
 
-writeVar :: Interpreter m => Text -> Value -> m ()
+writeVar :: Interpreter a m => Text -> Value -> m ()
 writeVar name value = do
   scope <- get
   bindings <- liftIO $ readIORef scope.bindings
@@ -91,39 +114,80 @@ writeVar name value = do
     Nothing -> error $ Text.unpack ("var [" <> name <> "] is not defined")
     Just _ -> liftIO $ modifyIORef (scope.bindings) (Map.insert name value)
 
+lookupSubroutine :: Interpreter a m => Text -> m (Subroutine a)
+lookupSubroutine name = do
+  let go s =
+        case Map.lookup name s.subroutines of
+          Just s -> s
+          Nothing -> case s.parent of
+            Just p -> go p
+            Nothing -> error (Text.unpack $ "SUBROUTINE NOT FOUND [" <> name <> "]")
+  scope <- get
+  pure $ go scope
 
-
-
+lookupClassDef :: Interpreter a m => Text -> m (ClassDef a)
+lookupClassDef name = do
+  let go s =
+        case Map.lookup name s.classDefs of
+          Just c -> c
+          Nothing -> case s.parent of
+            Just p -> go p
+            Nothing -> error (Text.unpack $ "CLASS DEFINITION NOT FOUND [" <> name <> "]")
+  scope <- get
+  pure $ go scope
 
 interpret :: Ast.Program a -> IO ()
-interpret (Ast.Program decls) = undefined
+interpret (Ast.Program decls) = do
+  tlScope <- mkTopLevelScope decls
+  flip evalStateT tlScope $ evalSub "main" []
+  pure ()
+
+evalSub :: Interpreter a m => Text -> [Value] -> m Value
+evalSub name args = do
+  scope <- get
+  Subroutine { params, body } <- lookupSubroutine name
+  bindings <- liftIO $ newIORef $ Map.fromList $ zip params args
+  let newScope = childScope scope bindings
+  flip evalStateT newScope $ evalContT $ callCC $ \ret ->
+    mapM_ (evalStmt ret) body >> pure Null
+  --evalContT $ callCC $ \ret -> flip evalStateT newScope (mapM_ (evalStmt ret) body)
+
+evalMethod :: Interpreter a m => Text -> Value -> [Value] -> m Value
+evalMethod metName obj args =
+  case obj of
+    Object name bindings -> do
+      ClassDef { methods } <- lookupClassDef name
+      case Map.lookup metName methods of
+        Nothing -> error (Text.unpack $ "METHOD NOT FOUND [" <> metName <> "]")
+        Just (Subroutine { name, params, body }) -> do
+          scope <- get
+          paramBindings <- liftIO $ newIORef $ Map.fromList $ zip params args
+          let objScope = childScope (topLevelScope scope) bindings 
+              newScope = childScope objScope paramBindings
+          flip evalStateT newScope $ evalContT $ callCC $ \ret ->
+            mapM_ (evalStmt ret) body >> pure Null
+    _ -> error "NOT AN OBJECT"
 
 {-
-data Expr a
-  = Id a Ident
-  | Literal a (Lit a)
-  | Negate a (Expr a)
-  | BinaryOp a (BinOp a)
-  | Invoke a (Inv a)
-  | Array a [Expr a]
-  | Index a (Expr a) (Expr a)
-  | Object a Ident [(Ident, Expr a)]
-  deriving (Eq, Show)
-
 data Inv a
   = SubR a Ident [Expr a]
   | Met a (Expr a) Ident [Expr a]
   deriving (Eq, Show)
 -}
 
-evalExpr :: Interpreter m => Ast.Expr a -> m Value
+evalExpr :: Interpreter a m => Ast.Expr a -> m Value
 evalExpr = \case
   Ast.Id _ ident -> readVar ident
   Ast.Literal _ lit -> evalLit lit
   Ast.Negate _ expr -> evalExpr expr >>= neg
   Ast.BinaryOp _ binOp -> evalBinOp binOp
-  Ast.Invoke _ (Ast.SubR _ ident args) -> error "TODO subroutine invocation"
-  Ast.Invoke _ (Ast.Met _ obj metName args) -> error "TODO method invocation"
+  Ast.Invoke _ (Ast.SubR _ ident args) -> do
+    args' <- mapM evalExpr args
+    evalSub ident args'
+  Ast.Invoke _ (Ast.Met _ obj metName args) -> do
+    obj' <- evalExpr obj
+    args' <- mapM evalExpr args
+    evalMethod metName obj' args'
   Ast.Array _ exprs -> do
     vs <- mapM evalExpr exprs
     let v :: Vector Value = V.fromList vs
@@ -142,35 +206,21 @@ evalExpr = \case
     let evalBinding (ident, expr) = (ident,) <$> evalExpr expr
     bindings <- Map.fromList <$> mapM evalBinding bs
     ref <- liftIO $ newIORef bindings
+    -- TODO verify bindings match the class definition
     pure $ Object ident ref
 
-evalLit :: Interpreter m => Ast.Lit a -> m Value
+evalLit :: Interpreter a m => Ast.Lit a -> m Value
 evalLit = \case
   Ast.Number _ n -> pure $ Number n
   Ast.Str _ t -> pure $ Str t
   Ast.Boolean _ b -> pure $ Boolean b
 
-neg :: Interpreter m => Value -> m Value
+neg :: Interpreter a m => Value -> m Value
 neg = \case
   Number n -> pure . Number $ (-1) * n
   _ -> error "value is not a number"
 
-{-
-data BinOp a
-  = Add (Expr a) (Expr a)
-  | Sub (Expr a) (Expr a)
-  | Mult (Expr a) (Expr a)
-  | Div (Expr a) (Expr a)
-  | GreaterThan (Expr a) (Expr a)
-  | GreaterThanOrEquals (Expr a) (Expr a)
-  | LessThan (Expr a) (Expr a)
-  | LessThanOrEquals (Expr a) (Expr a)
-  | Equals (Expr a) (Expr a)
-  | NotEquals (Expr a) (Expr a)
-  deriving (Eq, Show)
--}
-
-evalBinOp :: Interpreter m => Ast.BinOp a -> m Value
+evalBinOp :: Interpreter a m => Ast.BinOp a -> m Value
 evalBinOp = \case
   Ast.Add l r -> handle valAdd l r
   Ast.Sub l r -> handle valSub l r
@@ -185,27 +235,37 @@ evalBinOp = \case
   where
     handle op l r = op <$> evalExpr l <*> evalExpr r
 
-numberBinOp :: (Scientific -> Scientific -> Scientific) -> Value -> Value -> Value
-numberBinOp op (Number n1) (Number n2) = Number (n1 `op` n2)
-numberBinOp _ _ _ = error "TYPE ERROR"
+numberBinOp :: (Scientific -> Scientific -> a) -> (a -> Value) -> Value -> Value -> Value
+numberBinOp op toVal (Number n1) (Number n2) = toVal (n1 `op` n2)
+numberBinOp _ _ _ _ = error "TYPE ERROR"
 
 valAdd, valSub, valMul, valDiv :: Value -> Value -> Value
-valAdd = numberBinOp (+)
-valSub = numberBinOp (-)
-valMul = numberBinOp (*)
-valDiv = numberBinOp (/)
-
-boolBinOp :: (Bool -> Bool -> Bool) -> Value -> Value -> Value
-boolBinOp op (Boolean b1) (Boolean b2) = Boolean (b1 `op` b2)
-boolBinOp _ _ _ = error "TYPE ERROR"
+valAdd = numberBinOp (+) Number
+valSub = numberBinOp (-) Number
+valMul = numberBinOp (*) Number
+valDiv = numberBinOp (/) Number
 
 valGt, valGte, valLt, valLte, valEq, valNeq :: Value -> Value -> Value
-valGt = boolBinOp (>)
-valGte = boolBinOp (>=)
-valLt = boolBinOp (<) 
-valLte = boolBinOp (<=) 
-valEq = boolBinOp (==) 
-valNeq = boolBinOp (/=) 
+valGt = numberBinOp (>) Boolean
+valGte = numberBinOp (>=) Boolean
+valLt = numberBinOp (<) Boolean
+valLte = numberBinOp (<=) Boolean
+
+valEq Null Null = Boolean True
+valEq (Str s1) (Str s2) = Boolean (s1 == s2)
+valEq (Boolean b1) (Boolean b2) = Boolean (b1 == b2)
+valEq (Number n1) (Number n2) = Boolean (n1 == n2)
+valEq (Object n1 o1) (Object n2 o2) = error "TODO"
+valEq (Array s1 v1) (Array s2 v2) = error "TODO"
+valEq _ _ = Boolean False
+
+valNeq Null Null = Boolean False
+valNeq (Str s1) (Str s2) = Boolean (s1 /= s2)
+valNeq (Boolean b1) (Boolean b2) = Boolean (b1 /= b2)
+valNeq (Number n1) (Number n2) = Boolean (n1 /= n2)
+valNeq (Object n1 o1) (Object n2 o2) = error "TODO"
+valNeq (Array s1 v1) (Array s2 v2) = error "TODO"
+valNeq _ _ = Boolean False
 
 {-
 data Stmt a
@@ -218,8 +278,8 @@ data Stmt a
   deriving (Eq, Show)
 -}
 
-evalStmt :: Interpreter m => Ast.Stmt a -> m ()
-evalStmt = \case
+evalStmt :: Interpreter a m => (Value -> m ()) -> Ast.Stmt a -> m ()
+evalStmt ret = \case
   Ast.VarDecl _ ident -> defineVar ident
   Ast.Assignment _ (Ast.IdLVal _ ident) expr -> evalExpr expr >>= writeVar ident
   Ast.Assignment _ (Ast.ArrLVal _ ident idxExpr) expr -> do
@@ -238,16 +298,16 @@ evalStmt = \case
   Ast.IfThenElse _ cond thenBranch elseBranch -> do
     c <- evalExpr cond
     case c of
-      Boolean b -> mapM_ evalStmt $ if b then thenBranch
-                                         else fromMaybe [] elseBranch
+      Boolean b -> mapM_ (evalStmt ret) $ if b then thenBranch
+                                               else fromMaybe [] elseBranch
       _ -> error "CONDITION MUST BE A BOOLEAN"
   Ast.ExprStmt _ expr -> evalExpr expr >> pure ()
   Ast.WhileStmt _ cond body -> do
     let loop c b = do
           c' <- evalExpr cond
           case c' of
-            Boolean c'' -> when c'' $ mapM_ evalStmt b >> loop c b
+            Boolean c'' -> when c'' $ mapM_ (evalStmt ret) b >> loop c b
             _ -> error "CONDITION MUST BE A BOOLEAN"
     loop cond body
-  Ast.Return _ expr -> error "TODO"
+  Ast.Return _ expr -> evalExpr expr >>= ret
 

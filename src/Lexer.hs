@@ -50,5 +50,5 @@ lexer = do
   end <- withPos $ EOF <$ eof
   pure $ TokStream { inner = toks <> [end], source }
   where
-    tokenParsers = map withPos [ numberLit, keyword, punc, ident, stringLit, booleanLit ]
+    tokenParsers = map withPos [ numberLit, keyword, punc, stringLit, booleanLit, ident ]
 

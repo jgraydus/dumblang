@@ -2,12 +2,12 @@ def main {
   std.print("primes less than 100:\n")
 
   var arr
-  arr = [False, False]
+  arr = [false, false]
 
   var i
   i = 1
   while i < 100 {
-    arr.push(True)
+    std.array_push(arr, true)
     i = i + 1
   }
 
@@ -16,7 +16,7 @@ def main {
     var j
     j = i
     while j <= 100 {
-      arr[j] = False
+      arr[j] = false
       j = j + 1
     } 
   }

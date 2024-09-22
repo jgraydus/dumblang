@@ -2,6 +2,7 @@ module Lib where
 
 import Control.Monad (forM_)
 import Data.Text.IO qualified as T
+import Interpret
 import Lexer
 import Parser
 import Text.Megaparsec
@@ -27,4 +28,17 @@ runAll :: IO ()
 runAll = forM_ examples $ \example -> do
   putStrLn example
   run example
+
+interp :: FilePath -> IO ()
+interp example = do
+  s <- T.readFile example
+  case parse lexer "" s of
+    Left e -> do
+      putStrLn (errorBundlePretty e)
+      exitFailure
+    Right t -> case parse (programP @(Int, Int)) example t of
+                 Left e -> do
+                   putStrLn (errorBundlePretty e)
+                   exitFailure
+                 Right program -> interpret program
 
