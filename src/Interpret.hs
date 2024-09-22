@@ -3,10 +3,11 @@ module Interpret where
 import Ast qualified
 import Control.Monad.IO.Class
 import Control.Monad.State
+import Data.Foldable (foldl')
 import Data.IORef
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromJust)
+import Data.Maybe (fromJust, fromMaybe, mapMaybe)
 import Data.Scientific
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -25,11 +26,41 @@ data Value
 
 data Subroutine = Subroutine
 
+mkSubroutine :: Text -> [Text] -> [Ast.Stmt a] -> Subroutine
+mkSubroutine = error "TODO"
+
+data ClassDef = ClassDef
+
+mkClassDef :: Text -> [Ast.ClassItem a] -> ClassDef
+mkClassDef = error "TODO"
+
 data Scope = Scope
   { bindings :: IORef (Map Text Value)
   , subroutines :: Map Text Subroutine
+  , classDefs :: Map Text ClassDef
   , parent :: Maybe Scope
   }
+
+mkTopLevelScope :: MonadIO m => Ast.Program a -> m Scope
+mkTopLevelScope (Ast.Program decls) = do
+  bindings <- liftIO $ newIORef bs
+  pure $ Scope { bindings, subroutines, classDefs, parent = Nothing }
+  where
+    bs =
+      Map.fromList $ flip mapMaybe decls $ \case
+        Ast.GlobalVar _ ident -> Just (ident, Null)
+        _ -> Nothing
+    subroutines =
+      Map.fromList $ flip mapMaybe decls $ \case
+        Ast.Subroutine _ ident params body -> Just (ident, mkSubroutine ident params body)
+        _ -> Nothing
+    classDefs =
+      Map.fromList $ flip mapMaybe decls $ \case
+        Ast.ClassDecl _ ident items -> Just (ident, mkClassDef ident items)
+        _ -> Nothing
+
+     
+
 
 type Interpreter m = (MonadState Scope m, MonadIO m)
 
@@ -141,84 +172,82 @@ data BinOp a
 
 evalBinOp :: Interpreter m => Ast.BinOp a -> m Value
 evalBinOp = \case
-  Ast.Add lexpr rexpr -> do
-    lv <- evalExpr lexpr
-    rv <- evalExpr rexpr
-    pure $ valAdd lv rv
-  Ast.Sub lexpr rexpr -> do
-    lv <- evalExpr lexpr
-    rv <- evalExpr rexpr
-    pure $ valSub lv rv
-  Ast.Mult lexpr rexpr -> do
-    lv <- evalExpr lexpr
-    rv <- evalExpr rexpr
-    pure $ valMul lv rv
-  Ast.Div lexpr rexpr -> do
-    lv <- evalExpr lexpr
-    rv <- evalExpr rexpr
-    pure $ valDiv lv rv
-  Ast.GreaterThan lexpr rexpr -> do
-    lv <- evalExpr lexpr
-    rv <- evalExpr rexpr
-    pure $ valGt lv rv
-  Ast.GreaterThanOrEquals lexpr rexpr -> do
-    lv <- evalExpr lexpr
-    rv <- evalExpr rexpr
-    pure $ valGte lv rv
-  Ast.LessThan lexpr rexpr -> do
-    lv <- evalExpr lexpr
-    rv <- evalExpr rexpr
-    pure $ valLt lv rv
-  Ast.LessThanOrEquals lexpr rexpr -> do
-    lv <- evalExpr lexpr
-    rv <- evalExpr rexpr
-    pure $ valLte lv rv
-  Ast.Equals lexpr rexpr -> do
-    lv <- evalExpr lexpr
-    rv <- evalExpr rexpr
-    pure $ valEq lv rv
-  Ast.NotEquals lexpr rexpr -> do
-    lv <- evalExpr lexpr
-    rv <- evalExpr rexpr
-    pure $ valNeq lv rv
+  Ast.Add l r -> handle valAdd l r
+  Ast.Sub l r -> handle valSub l r
+  Ast.Mult l r -> handle valMul l r
+  Ast.Div l r -> handle valDiv l r
+  Ast.GreaterThan l r -> handle valGt l r
+  Ast.GreaterThanOrEquals l r -> handle valGte l r
+  Ast.LessThan l r -> handle valLt l r
+  Ast.LessThanOrEquals l r -> handle valLte l r
+  Ast.Equals l r -> handle valEq l r
+  Ast.NotEquals l r -> handle valNeq l r
+  where
+    handle op l r = op <$> evalExpr l <*> evalExpr r
 
-valAdd :: Value -> Value -> Value
-valAdd (Number n1) (Number n2) = Number (n1 + n2)
-valAdd _ _ = error "TODO type error"
+numberBinOp :: (Scientific -> Scientific -> Scientific) -> Value -> Value -> Value
+numberBinOp op (Number n1) (Number n2) = Number (n1 `op` n2)
+numberBinOp _ _ _ = error "TYPE ERROR"
 
-valSub :: Value -> Value -> Value
-valSub (Number n1) (Number n2) = Number (n1 - n2)
-valSub _ _ = error "TODO type error"
+valAdd, valSub, valMul, valDiv :: Value -> Value -> Value
+valAdd = numberBinOp (+)
+valSub = numberBinOp (-)
+valMul = numberBinOp (*)
+valDiv = numberBinOp (/)
 
-valMul :: Value -> Value -> Value
-valMul (Number n1) (Number n2) = Number (n1 + n2)
-valMul _ _ = error "TODO type error"
+boolBinOp :: (Bool -> Bool -> Bool) -> Value -> Value -> Value
+boolBinOp op (Boolean b1) (Boolean b2) = Boolean (b1 `op` b2)
+boolBinOp _ _ _ = error "TYPE ERROR"
 
-valDiv :: Value -> Value -> Value
-valDiv (Number n1) (Number n2) = Number (n1 + n2)
-valDiv _ _ = error "TODO type error"
+valGt, valGte, valLt, valLte, valEq, valNeq :: Value -> Value -> Value
+valGt = boolBinOp (>)
+valGte = boolBinOp (>=)
+valLt = boolBinOp (<) 
+valLte = boolBinOp (<=) 
+valEq = boolBinOp (==) 
+valNeq = boolBinOp (/=) 
 
-valGt :: Value -> Value -> Value
-valGt (Boolean b1) (Boolean b2) = Boolean (b1 > b2)
-valGt _ _ = error "TODO type error"
+{-
+data Stmt a
+  = VarDecl a Ident
+  | Assignment a (LVal a) (Expr a)
+  | IfThenElse a (Expr a) (Body a) (Maybe (Body a))
+  | ExprStmt a (Expr a)
+  | WhileStmt a (Expr a) (Body a)
+  | Return a (Expr a)
+  deriving (Eq, Show)
+-}
 
-valGte :: Value -> Value -> Value
-valGte (Boolean b1) (Boolean b2) = Boolean (b1 >= b2)
-valGte _ _ = error "TODO type error"
-
-valLt :: Value -> Value -> Value
-valLt (Boolean b1) (Boolean b2) = Boolean (b1 < b2)
-valLt _ _ = error "TODO type error"
-
-valLte :: Value -> Value -> Value
-valLte (Boolean b1) (Boolean b2) = Boolean (b1 <= b2)
-valLte _ _ = error "TODO type error"
-
-valEq :: Value -> Value -> Value
-valEq (Boolean b1) (Boolean b2) = Boolean (b1 == b2)
-valEq _ _ = error "TODO type error"
-
-valNeq :: Value -> Value -> Value
-valNeq (Boolean b1) (Boolean b2) = Boolean (b1 /= b2)
-valNeq _ _ = error "TODO type error"
+evalStmt :: Interpreter m => Ast.Stmt a -> m ()
+evalStmt = \case
+  Ast.VarDecl _ ident -> defineVar ident
+  Ast.Assignment _ (Ast.IdLVal _ ident) expr -> evalExpr expr >>= writeVar ident
+  Ast.Assignment _ (Ast.ArrLVal _ ident idxExpr) expr -> do
+    i <- evalExpr idxExpr
+    case i of
+      Number n | isInteger n -> do
+        let idx = fromJust $ toBoundedInteger n
+        v <- evalExpr expr
+        arr <- readVar ident
+        case arr of
+          Array size ref -> if idx >= 0 && idx < size
+                            then liftIO $ M.write ref idx v
+                            else error "INDEX OUT OF BOUNDS"
+          _ -> error "NOT AN ARRAY"
+      _ -> error "INDEX MUST BE AN INTEGER"
+  Ast.IfThenElse _ cond thenBranch elseBranch -> do
+    c <- evalExpr cond
+    case c of
+      Boolean b -> mapM_ evalStmt $ if b then thenBranch
+                                         else fromMaybe [] elseBranch
+      _ -> error "CONDITION MUST BE A BOOLEAN"
+  Ast.ExprStmt _ expr -> evalExpr expr >> pure ()
+  Ast.WhileStmt _ cond body -> do
+    let loop c b = do
+          c' <- evalExpr cond
+          case c' of
+            Boolean c'' -> when c'' $ mapM_ evalStmt b >> loop c b
+            _ -> error "CONDITION MUST BE A BOOLEAN"
+    loop cond body
+  Ast.Return _ expr -> error "TODO"
 
