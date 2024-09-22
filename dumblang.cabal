@@ -30,10 +30,11 @@ library
     import:           warnings, common
     exposed-modules:
         Ast,
+        Interpret,
         Lib,
-        Parser,
         Lexer,
         Lexer.Internal,
+        Parser,
     build-depends:
         base,
         containers,
@@ -42,6 +43,7 @@ library
         parser-combinators,
         scientific,
         text,
+        vector,
     hs-source-dirs:   src
 
 test-suite dumblang-tests
