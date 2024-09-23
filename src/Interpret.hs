@@ -3,6 +3,7 @@ module Interpret where
 import Ast qualified
 import Control.Monad (forM_, when)
 import Control.Monad.Cont
+import Control.Monad.Except
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.State
 import Data.Foldable (foldl')
@@ -60,7 +61,7 @@ mkClassDef name items = ClassDef { name, members, methods }
       _ -> Nothing
     methods = Map.fromList $ flip mapMaybe items $ \case
       Ast.ClassMethod _ ident params body -> Just $ (name, mkSubroutine ident params body)
-      _ -> Nothing 
+      _ -> Nothing
 
 data Scope a = Scope
   { bindings :: IORef (Map Text Value)
@@ -105,12 +106,17 @@ mkTopLevelScope source decls = do
         Ast.ClassDecl _ ident items -> Just (ident, mkClassDef ident items)
         _ -> Nothing
 
-type Interpreter a m = (MonadCont m, MonadState (Scope a) m, MonadIO m)
+data InterpreterError
+  = SubroutineNotFound Text
+  | ClassDefNotFound Text
+  | VarNotDefined Text
+  | MethodNotFound Text
+  deriving Show
+
+type Interpreter a m = (MonadError InterpreterError m, MonadCont m, MonadState (Scope a) m, MonadIO m)
 
 readVar :: Interpreter a m => Text -> m Value
-readVar name = do
-  scope <- get
-  go scope
+readVar name = get >>= go
   where
     go scope = do
       bindings <- liftIO $ readIORef scope.bindings
@@ -119,7 +125,7 @@ readVar name = do
         Nothing -> do
           case scope.parent of
             Just parent -> go parent
-            Nothing -> error $ Text.unpack ("var [" <> name <> "] is not defined")
+            Nothing -> throwError (VarNotDefined name)
 
 defineVar :: Interpreter a m => Text -> m ()
 defineVar name = do
@@ -131,40 +137,38 @@ writeVar name value = do
   scope <- get
   bindings <- liftIO $ readIORef scope.bindings
   case Map.lookup name bindings of
-    Nothing -> error $ Text.unpack ("var [" <> name <> "] is not defined")
+    Nothing -> throwError (VarNotDefined name)
     Just _ -> liftIO $ modifyIORef (scope.bindings) (Map.insert name value)
 
 lookupSubroutine :: Interpreter a m => Text -> m (Subroutine a)
-lookupSubroutine name = do
-  let go s =
-        case Map.lookup name s.subroutines of
-          Just s -> s
-          Nothing -> case s.parent of
-            Just p -> go p
-            Nothing -> error (Text.unpack $ "SUBROUTINE NOT FOUND [" <> name <> "]")
-  scope <- get
-  pure $ go scope
+lookupSubroutine name = get >>= go
+  where
+    go s = case Map.lookup name s.subroutines of
+      Just s -> pure s
+      Nothing -> case s.parent of
+        Just p -> go p
+        Nothing -> throwError (SubroutineNotFound name)
 
 lookupClassDef :: Interpreter a m => Text -> m (ClassDef a)
-lookupClassDef name = do
-  let go s =
-        case Map.lookup name s.classDefs of
-          Just c -> c
-          Nothing -> case s.parent of
-            Just p -> go p
-            Nothing -> error (Text.unpack $ "CLASS DEFINITION NOT FOUND [" <> name <> "]")
-  scope <- get
-  pure $ go scope
+lookupClassDef name = get >>= go
+  where
+    go s = case Map.lookup name s.classDefs of
+      Just c -> pure c
+      Nothing -> case s.parent of
+        Just p -> go p
+        Nothing -> throwError (ClassDefNotFound name)
 
 interpret :: Text -> Ast.Program a -> IO ()
 interpret source (Ast.Program decls) = do
   tlScope <- mkTopLevelScope source decls
-  flip evalStateT tlScope $ evalContT $ do
+  result <- flip evalStateT tlScope $ evalContT $ runExceptT $ do
     defineVar "std"
     ref <- liftIO $ newIORef Map.empty
     writeVar "std" $ Object "Std" ref
     evalSub "main" []
-  pure ()
+  case result of
+    Left e -> error (show e)
+    Right _ -> pure ()
 
 evalSub :: Interpreter a m => Text -> [Value] -> m Value
 evalSub name args = do
@@ -177,7 +181,7 @@ evalSub name args = do
       put newScope
       result <- callCC $ \ret -> mapM_ (evalStmt ret) body >> pure Null
       put scope
-      pure result 
+      pure result
     Prim name -> error "TODO eval Prim"
 
 evalMethod :: Interpreter a m => Text -> Value -> [Value] -> m Value
@@ -186,11 +190,11 @@ evalMethod metName obj args =
     Object name bindings -> do
       ClassDef { methods } <- lookupClassDef name
       case Map.lookup metName methods of
-        Nothing -> error (Text.unpack $ "METHOD NOT FOUND [" <> metName <> "]")
+        Nothing -> throwError (MethodNotFound metName)
         Just (Subroutine { name, params, body }) -> do
           scope <- get
           paramBindings <- liftIO $ newIORef $ Map.fromList $ zip params args
-          let objScope = childScope (topLevelScope scope) bindings 
+          let objScope = childScope (topLevelScope scope) bindings
               newScope = childScope objScope paramBindings
           put newScope
           result <- callCC $ \ret -> mapM_ (evalStmt ret) body >> pure Null
@@ -198,7 +202,7 @@ evalMethod metName obj args =
           pure result
         Just (Prim name) -> case name of
           "print" -> primPrint args
-          _ -> error "METHOD NOT FOUND"
+          _ -> throwError (MethodNotFound name)
     Array ref -> case metName of
       "push" -> do
          let newItems = length args
@@ -213,7 +217,7 @@ evalMethod metName obj args =
            forM_ (zip [0..] args) $ \(i, val) -> M.write vec (size + i) val
            writeIORef ref (size + 1, vec)
            pure Null
-      _ -> error "METHOND NOT FOUND"
+      _ -> throwError (MethodNotFound metName)
     Null -> error "VALUE IS NULL"
     _ -> error "NOT AN OBJECT"
 
