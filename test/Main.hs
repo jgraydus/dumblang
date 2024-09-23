@@ -112,14 +112,19 @@ main = hspec $ parallel $ do
         `shouldParse`
         WhileStmt () (litbool_ True) []
 
-    describe "declP" $ do
-      specify "var x" $ parse' declP [ KeywordT VarK, IdentT "x" ] `shouldParse` Var () "x" Nothing
-      specify "var x = 42" $ parse' declP [ KeywordT VarK, IdentT "x", PuncT Assign, NumberLitT 42 ]
-        `shouldParse` Var () "x" (Just $ litnum_ 42)
-      specify "def foo { }" $ parse' declP [ KeywordT DefK, IdentT "foo", PuncT BraceL, PuncT BraceR ]
-        `shouldParse` Subroutine () "foo" [] []
+    describe "toplevelDecl" $ do
+      specify "var x" $
+        parse' topLevelDeclP [ KeywordT VarK, IdentT "x" ]
+        `shouldParse`
+        GlobalVar () "x"
+
+      specify "def foo { }" $
+        parse' topLevelDeclP [ KeywordT DefK, IdentT "foo", PuncT BraceL, PuncT BraceR ]
+        `shouldParse`
+        Subroutine () "foo" [] []
+
       specify "def foo(n) { ]" $
-        parse' declP [ KeywordT DefK, IdentT "foo", lParen_, IdentT "n", rParen_, PuncT BraceL, PuncT BraceR ]
+        parse' topLevelDeclP [ KeywordT DefK, IdentT "foo", lParen_, IdentT "n", rParen_, PuncT BraceL, PuncT BraceR ]
         `shouldParse`
         Subroutine () "foo" ["n"] []
    
@@ -173,7 +178,7 @@ main = hspec $ parallel $ do
 
     describe "stmtP" $ do
       specify "var x" $ parse' stmtP [ KeywordT VarK, IdentT "x" ]
-        `shouldParse` DeclStmt () (Var () "x" Nothing)
+        `shouldParse` VarDecl () "x"
       specify "x = 42" $ parse' stmtP [ IdentT "x", PuncT Assign, NumberLitT 42 ]
         `shouldParse` Assignment () (IdLVal () "x") (litnum_ 42)
       specify "x = x + 1" $ parse' stmtP [ IdentT "x", PuncT Assign, IdentT "x", PuncT Cross, NumberLitT 1 ]
