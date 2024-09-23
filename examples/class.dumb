@@ -2,12 +2,19 @@ class foo {
   var x
   var y
 
-  def method {
+  def print {
+    std.print("x: {}, y: {}", x, y)
+  }
+
+  def setX(newX) {
+    x = newX
   }
 }
 
 def main {
   var foo
-  foo = Foo { x = 42, y = "bar" }
+  foo = foo { x = 42, y = "bar" }
+  foo.setX(5)
+  foo.print()
 }
 

@@ -9,17 +9,17 @@ type Ident = Text
 type Params = [Ident]
 type Body a = [Stmt a]
 
-data BinOp a
-  = Add (Expr a) (Expr a)
-  | Sub (Expr a) (Expr a)
-  | Mult (Expr a) (Expr a)
-  | Div (Expr a) (Expr a)
-  | GreaterThan (Expr a) (Expr a)
-  | GreaterThanOrEquals (Expr a) (Expr a)
-  | LessThan (Expr a) (Expr a)
-  | LessThanOrEquals (Expr a) (Expr a)
-  | Equals (Expr a) (Expr a)
-  | NotEquals (Expr a) (Expr a)
+data BinOp
+  = Add
+  | Sub
+  | Mult
+  | Div
+  | GreaterThan
+  | GreaterThanOrEquals
+  | LessThan
+  | LessThanOrEquals
+  | Equals
+  | NotEquals
   deriving (Eq, Show)
 
 data Lit a
@@ -37,7 +37,7 @@ data Expr a
   = Id a Ident
   | Literal a (Lit a)
   | Negate a (Expr a)
-  | BinaryOp a (BinOp a)
+  | BinaryOp a BinOp (Expr a) (Expr a)
   | Invoke a (Inv a)
   | Array a [Expr a]
   | Index a (Expr a) (Expr a)

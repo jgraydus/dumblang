@@ -162,7 +162,7 @@ operatorTable =
   ]
   where
     p = single . PuncT
-    binaryOp ast tok = InfixL $ BinaryOp .*. ast <$> (pos <* p tok)
+    binaryOp tag tok = InfixL $ BinaryOp <$> (pos <* p tok) <*> pure tag
 
 classItemP :: GetPos a => Parser (ClassItem a)
 classItemP = member <|> method

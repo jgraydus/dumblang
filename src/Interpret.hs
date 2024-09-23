@@ -43,6 +43,7 @@ data Subroutine a
   , body :: [Ast.Stmt a]
   }
   | Prim Text
+  deriving Show
 
 mkSubroutine :: Text -> [Text] -> [Ast.Stmt a] -> Subroutine a
 mkSubroutine name params body = Subroutine { name, params, body }
@@ -51,7 +52,7 @@ data ClassDef a = ClassDef
   { name :: Text
   , members :: [Text]
   , methods :: Map Text (Subroutine a)
-  }
+  } deriving Show
 
 mkClassDef :: Text -> [Ast.ClassItem a] -> ClassDef a
 mkClassDef name items = ClassDef { name, members, methods }
@@ -60,7 +61,7 @@ mkClassDef name items = ClassDef { name, members, methods }
       Ast.ClassMember _ ident -> Just ident
       _ -> Nothing
     methods = Map.fromList $ flip mapMaybe items $ \case
-      Ast.ClassMethod _ ident params body -> Just $ (name, mkSubroutine ident params body)
+      Ast.ClassMethod _ ident params body -> Just $ (ident, mkSubroutine ident params body)
       _ -> Nothing
 
 data Scope a = Scope
@@ -111,6 +112,11 @@ data InterpreterError
   | ClassDefNotFound Text
   | VarNotDefined Text
   | MethodNotFound Text
+  | ValueIsNull
+  | NotAnObject Value
+  | FormatError Text
+  | TypeError Text
+  | IndexOutOfBounds Int
   deriving Show
 
 type Interpreter a m = (MonadError InterpreterError m, MonadCont m, MonadState (Scope a) m, MonadIO m)
@@ -122,10 +128,9 @@ readVar name = get >>= go
       bindings <- liftIO $ readIORef scope.bindings
       case Map.lookup name bindings of
         Just v -> pure v
-        Nothing -> do
-          case scope.parent of
-            Just parent -> go parent
-            Nothing -> throwError (VarNotDefined name)
+        Nothing -> case scope.parent of
+                     Just parent -> go parent
+                     Nothing -> throwError (VarNotDefined name)
 
 defineVar :: Interpreter a m => Text -> m ()
 defineVar name = do
@@ -133,12 +138,15 @@ defineVar name = do
   liftIO $ modifyIORef scope.bindings (Map.insert name Null)
 
 writeVar :: Interpreter a m => Text -> Value -> m ()
-writeVar name value = do
-  scope <- get
-  bindings <- liftIO $ readIORef scope.bindings
-  case Map.lookup name bindings of
-    Nothing -> throwError (VarNotDefined name)
-    Just _ -> liftIO $ modifyIORef (scope.bindings) (Map.insert name value)
+writeVar name value = get >>= go
+  where
+    go scope = do
+      bindings <- liftIO $ readIORef scope.bindings
+      case Map.lookup name bindings of
+        Just _ -> liftIO $ modifyIORef (scope.bindings) (Map.insert name value)
+        Nothing -> case scope.parent of
+                     Nothing -> throwError (VarNotDefined name)
+                     Just parent -> go parent
 
 lookupSubroutine :: Interpreter a m => Text -> m (Subroutine a)
 lookupSubroutine name = get >>= go
@@ -218,31 +226,36 @@ evalMethod metName obj args =
            writeIORef ref (size + 1, vec)
            pure Null
       _ -> throwError (MethodNotFound metName)
-    Null -> error "VALUE IS NULL"
-    _ -> error "NOT AN OBJECT"
+    Null -> throwError (ValueIsNull)
+    _ -> throwError (NotAnObject obj)
 
 primPrint :: Interpreter a m => [Value] -> m Value
 primPrint args =
   case args of
     (Str fstr : vals) -> do
       let go t [] = if "{}" `Text.isInfixOf` t
-                    then error "NOT ENOUGH ARGUMENTS FOR FORMAT STRING"
-                    else t
+                    then throwError (FormatError "too few args for format string")
+                    else pure t
           go t (v:vs) = if "{}" `Text.isInfixOf` t
-                        then let (pre, post) = Text.breakOn "{}" t
-                             in pre <> Text.pack (show v) <> go (Text.drop 2 post) vs
-                        else error $ "TOO MANY ARGUMENTS FOR FORMAT STRING"
-          str = go fstr vals
+                        then do
+                          let (pre, post) = Text.breakOn "{}" t
+                          rest <- go (Text.drop 2 post) vs
+                          pure $ pre <> Text.pack (show v) <> rest
+                        else throwError (FormatError "too many args for format string")
+      str <- go fstr vals
       liftIO $ putStrLn $ Text.unpack str
       pure Null
-    _ -> error "MISSING FORMAT STRING"
+    _ -> throwError (FormatError "missing format string")
 
 evalExpr :: Interpreter a m => Ast.Expr a -> m Value
 evalExpr = \case
   Ast.Id _ ident -> readVar ident
   Ast.Literal _ lit -> evalLit lit
   Ast.Negate _ expr -> evalExpr expr >>= neg
-  Ast.BinaryOp _ binOp -> evalBinOp binOp
+  Ast.BinaryOp _ binOp l r -> do
+    lv <- evalExpr l
+    rv <- evalExpr r
+    evalBinOp binOp lv rv
   Ast.Invoke _ (Ast.SubR _ ident args) -> do
     args' <- mapM evalExpr args
     evalSub ident args'
@@ -264,8 +277,8 @@ evalExpr = \case
       (Array ref, Number n) | isInteger n -> do
          let idx = fromJust $ toBoundedInteger n
          liftIO $ readIORef ref >>= \(_, vs) -> M.read vs idx -- TODO bounds check
-      (Array _, _) -> error "index is not an integer"
-      (_,_) -> error "only arrays can be indexed"
+      (Array _, _) -> throwError (TypeError "index is not an integer")
+      (_,_) -> throwError (TypeError "only arrays can be indexed")
   Ast.Object _ ident bs -> do
     let evalBinding (ident, expr) = (ident,) <$> evalExpr expr
     bindings <- Map.fromList <$> mapM evalBinding bs
@@ -282,22 +295,20 @@ evalLit = \case
 neg :: Interpreter a m => Value -> m Value
 neg = \case
   Number n -> pure . Number $ (-1) * n
-  _ -> error "value is not a number"
+  _ -> throwError (TypeError "value is not a number")
 
-evalBinOp :: Interpreter a m => Ast.BinOp a -> m Value
-evalBinOp = \case
-  Ast.Add l r -> handle valAdd l r
-  Ast.Sub l r -> handle valSub l r
-  Ast.Mult l r -> handle valMul l r
-  Ast.Div l r -> handle valDiv l r
-  Ast.GreaterThan l r -> handle valGt l r
-  Ast.GreaterThanOrEquals l r -> handle valGte l r
-  Ast.LessThan l r -> handle valLt l r
-  Ast.LessThanOrEquals l r -> handle valLte l r
-  Ast.Equals l r -> handle valEq l r
-  Ast.NotEquals l r -> handle valNeq l r
-  where
-    handle op l r = op <$> evalExpr l <*> evalExpr r
+evalBinOp :: Interpreter a m => Ast.BinOp -> Value -> Value -> m Value
+evalBinOp tag lv rv = pure $ case tag of
+  Ast.Add                 -> valAdd lv rv
+  Ast.Sub                 -> valSub lv rv
+  Ast.Mult                -> valMul lv rv
+  Ast.Div                 -> valDiv lv rv
+  Ast.GreaterThan         -> valGt  lv rv
+  Ast.GreaterThanOrEquals -> valGte lv rv
+  Ast.LessThan            -> valLt  lv rv
+  Ast.LessThanOrEquals    -> valLte lv rv
+  Ast.Equals              -> valEq  lv rv
+  Ast.NotEquals           -> valNeq lv rv
 
 numberBinOp :: (Scientific -> Scientific -> a) -> (a -> Value) -> Value -> Value -> Value
 numberBinOp op toVal (Number n1) (Number n2) = toVal (n1 `op` n2)
@@ -343,26 +354,26 @@ evalStmt ret = \case
         v <- evalExpr expr
         arr <- readVar ident
         case arr of
-          Array ref -> liftIO $ do
-            (size, vec) <- readIORef ref
+          Array ref -> do
+            (size, vec) <- liftIO $ readIORef ref
             if idx >= 0 && idx < size
-            then M.write vec idx v
-            else error "INDEX OUT OF BOUNDS"
-          _ -> error "NOT AN ARRAY"
-      _ -> error "INDEX MUST BE AN INTEGER"
+            then liftIO $ M.write vec idx v
+            else throwError (IndexOutOfBounds idx)
+          _ -> throwError (TypeError "attempting to index a value that is not an array")
+      _ -> throwError (TypeError "index must be an integer")
   Ast.IfThenElse _ cond thenBranch elseBranch -> do
     c <- evalExpr cond
     case c of
       Boolean b -> mapM_ (evalStmt ret) $ if b then thenBranch
                                                else fromMaybe [] elseBranch
-      _ -> error "CONDITION MUST BE A BOOLEAN"
+      _ -> throwError (TypeError "condition must be a boolean")
   Ast.ExprStmt _ expr -> evalExpr expr >> pure ()
   Ast.WhileStmt _ cond body -> do
     let loop c b = do
           c' <- evalExpr cond
           case c' of
             Boolean c'' -> when c'' $ mapM_ (evalStmt ret) b >> loop c b
-            _ -> error "CONDITION MUST BE A BOOLEAN"
+            _ -> throwError (TypeError "condition must be a boolean")
     loop cond body
   Ast.Return _ expr -> evalExpr expr >>= ret
 
