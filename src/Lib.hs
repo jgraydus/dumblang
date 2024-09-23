@@ -40,5 +40,5 @@ interp example = do
                  Left e -> do
                    putStrLn (errorBundlePretty e)
                    exitFailure
-                 Right program -> interpret program
+                 Right program -> interpret s program
 

@@ -67,11 +67,17 @@ data Scope a = Scope
   , subroutines :: Map Text (Subroutine a)
   , classDefs :: Map Text (ClassDef a)
   , parent :: Maybe (Scope a)
+  , source :: Text
   }
 
 childScope :: Scope a -> IORef (Map Text Value) -> Scope a
-childScope parent bindings =
-  Scope { bindings, parent = Just parent, subroutines = Map.empty, classDefs = Map.empty }
+childScope parent bindings = Scope
+  { bindings
+  , parent = Just parent
+  , subroutines = Map.empty
+  , classDefs = Map.empty
+  , source = parent.source
+  }
 
 topLevelScope :: Scope a -> Scope a
 topLevelScope scope = case scope.parent of
@@ -81,10 +87,10 @@ topLevelScope scope = case scope.parent of
 std :: ClassDef a
 std = ClassDef { name = "Std", members = [], methods = Map.fromList [("print", Prim "print")] }
 
-mkTopLevelScope :: MonadIO m => [Ast.TopLevelDecl a] -> m (Scope a)
-mkTopLevelScope decls = do
+mkTopLevelScope :: MonadIO m => Text -> [Ast.TopLevelDecl a] -> m (Scope a)
+mkTopLevelScope source decls = do
   bindings <- liftIO $ newIORef bs
-  pure $ Scope { bindings, subroutines, classDefs, parent = Nothing }
+  pure $ Scope { bindings, subroutines, classDefs, parent = Nothing, source }
   where
     bs =
       Map.fromList $ flip mapMaybe decls $ \case
@@ -150,9 +156,9 @@ lookupClassDef name = do
   scope <- get
   pure $ go scope
 
-interpret :: Ast.Program a -> IO ()
-interpret (Ast.Program decls) = do
-  tlScope <- mkTopLevelScope decls
+interpret :: Text -> Ast.Program a -> IO ()
+interpret source (Ast.Program decls) = do
+  tlScope <- mkTopLevelScope source decls
   flip evalStateT tlScope $ do
     defineVar "std"
     ref <- liftIO $ newIORef Map.empty
