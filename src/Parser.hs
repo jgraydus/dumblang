@@ -3,10 +3,12 @@ module Parser where
 import Ast
 import Control.Monad.Combinators
 import Control.Monad.Combinators.Expr
+import Control.Monad.Except (MonadError, throwError)
 import Data.Set qualified as Set
 import Data.Void
 import Lexer.Internal
-import Text.Megaparsec
+import Text.Megaparsec hiding (parse)
+import Text.Megaparsec qualified as Megaparsec
 
 type Parser = Parsec Void TokStream
 
@@ -184,4 +186,10 @@ programP = Program <$> do
   ds <- many topLevelDeclP
   _ <- single EOF
   pure ds
+
+parse :: MonadError String m => FilePath -> TokStream -> m (Program (Int, Int))
+parse filePath tokens =
+  case Megaparsec.parse programP filePath tokens of
+    Left e -> throwError (errorBundlePretty e)
+    Right result -> pure result
 

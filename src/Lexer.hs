@@ -1,7 +1,9 @@
 module Lexer where
 
 import Control.Monad.Combinators
+import Control.Monad.Except (MonadError, throwError)
 import Data.Functor (($>))
+import Data.Text (Text)
 import Data.Text qualified as T
 import Lexer.Internal
 import Text.Megaparsec
@@ -51,4 +53,10 @@ lexer = do
   pure $ TokStream { inner = toks <> [end], source }
   where
     tokenParsers = map withPos [ numberLit, keyword, punc, stringLit, booleanLit, ident ]
+
+lex :: MonadError String m => FilePath -> Text -> m TokStream
+lex filePath source =
+  case parse lexer filePath source of
+    Left e -> throwError (errorBundlePretty e)
+    Right result -> pure result
 

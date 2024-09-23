@@ -166,7 +166,7 @@ lookupClassDef name = get >>= go
         Just p -> go p
         Nothing -> throwError (ClassDefNotFound name)
 
-interpret :: Text -> Ast.Program a -> IO ()
+interpret :: (MonadIO m, MonadError String m) => Text -> Ast.Program a -> m ()
 interpret source (Ast.Program decls) = do
   tlScope <- mkTopLevelScope source decls
   result <- flip evalStateT tlScope $ evalContT $ runExceptT $ do
@@ -175,7 +175,7 @@ interpret source (Ast.Program decls) = do
     writeVar "std" $ Object "Std" ref
     evalSub "main" []
   case result of
-    Left e -> error (show e)
+    Left e -> throwError (show e)
     Right _ -> pure ()
 
 evalSub :: Interpreter a m => Text -> [Value] -> m Value
