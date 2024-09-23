@@ -9,12 +9,25 @@ class foo {
   def setX(newX) {
     x = newX
   }
+
+  def setY(newY) {
+    y = newY
+  }
+
+  def swap {
+    var t
+    t = x
+    var s
+    s = y
+    setX(s)
+    setY(t) 
+  }
 }
 
 def main {
   var foo
   foo = foo { x = 42, y = "bar" }
-  foo.setX(5)
+  foo.swap()
   foo.print()
 }
 

@@ -72,11 +72,11 @@ data Scope a = Scope
   , source :: Text
   }
 
-childScope :: Scope a -> IORef (Map Text Value) -> Scope a
-childScope parent bindings = Scope
+childScope :: Scope a -> IORef (Map Text Value) -> Maybe (Map Text (Subroutine a)) -> Scope a
+childScope parent bindings subroutines = Scope
   { bindings
   , parent = Just parent
-  , subroutines = Map.empty
+  , subroutines = fromMaybe Map.empty subroutines
   , classDefs = Map.empty
   , source = parent.source
   }
@@ -166,18 +166,6 @@ lookupClassDef name = get >>= go
         Just p -> go p
         Nothing -> throwError (ClassDefNotFound name)
 
-interpret :: (MonadIO m, MonadError String m) => Text -> Ast.Program a -> m ()
-interpret source (Ast.Program decls) = do
-  tlScope <- mkTopLevelScope source decls
-  result <- flip evalStateT tlScope $ evalContT $ runExceptT $ do
-    defineVar "std"
-    ref <- liftIO $ newIORef Map.empty
-    writeVar "std" $ Object "Std" ref
-    evalSub "main" []
-  case result of
-    Left e -> throwError (show e)
-    Right _ -> pure ()
-
 evalSub :: Interpreter a m => Text -> [Value] -> m Value
 evalSub name args = do
   scope <- get
@@ -185,7 +173,7 @@ evalSub name args = do
   case sub of
     Subroutine { params, body } -> do
       bindings <- liftIO $ newIORef $ Map.fromList $ zip params args
-      let newScope = childScope scope bindings
+      let newScope = childScope scope bindings Nothing
       put newScope
       result <- callCC $ \ret -> mapM_ (evalStmt ret) body >> pure Null
       put scope
@@ -202,8 +190,8 @@ evalMethod metName obj args =
         Just (Subroutine { name, params, body }) -> do
           scope <- get
           paramBindings <- liftIO $ newIORef $ Map.fromList $ zip params args
-          let objScope = childScope (topLevelScope scope) bindings
-              newScope = childScope objScope paramBindings
+          let objScope = childScope (topLevelScope scope) bindings (Just methods)
+              newScope = childScope objScope paramBindings Nothing
           put newScope
           result <- callCC $ \ret -> mapM_ (evalStmt ret) body >> pure Null
           put scope
@@ -377,3 +365,14 @@ evalStmt ret = \case
     loop cond body
   Ast.Return _ expr -> evalExpr expr >>= ret
 
+interpret :: (MonadIO m, MonadError String m) => Text -> Ast.Program a -> m ()
+interpret source (Ast.Program decls) = do
+  tlScope <- mkTopLevelScope source decls
+  result <- flip evalStateT tlScope $ evalContT $ runExceptT $ do
+    defineVar "std"
+    ref <- liftIO $ newIORef Map.empty
+    writeVar "std" $ Object "Std" ref
+    evalSub "main" []
+  case result of
+    Left e -> throwError (show e)
+    Right _ -> pure ()
