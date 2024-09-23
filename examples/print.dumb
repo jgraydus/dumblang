@@ -1,3 +1,17 @@
-def main {
-  std.print("FOO!")
+def add(x, y) {
+  return x + y
 }
+
+
+def printThree(x, y, z) {
+  std.print("x: {}, y: {}, z: {}", x, y, z)
+}
+
+def main {
+  std.print("{}", add(42, 13))
+  std.print("first")
+  printThree(1, 2, 3)
+  std.print("second")
+  printThree(4, 5, 6)
+}
+

@@ -4,7 +4,7 @@ import Ast qualified
 import Control.Monad (forM_, when)
 import Control.Monad.Cont
 import Control.Monad.IO.Class (MonadIO, liftIO)
-import Control.Monad.State (evalStateT, get, MonadState)
+import Control.Monad.State
 import Data.Foldable (foldl')
 import Data.IORef
 import Data.Map.Strict (Map)
@@ -105,7 +105,7 @@ mkTopLevelScope source decls = do
         Ast.ClassDecl _ ident items -> Just (ident, mkClassDef ident items)
         _ -> Nothing
 
-type Interpreter a m = (MonadState (Scope a) m, MonadIO m)
+type Interpreter a m = (MonadCont m, MonadState (Scope a) m, MonadIO m)
 
 readVar :: Interpreter a m => Text -> m Value
 readVar name = do
@@ -159,7 +159,7 @@ lookupClassDef name = do
 interpret :: Text -> Ast.Program a -> IO ()
 interpret source (Ast.Program decls) = do
   tlScope <- mkTopLevelScope source decls
-  flip evalStateT tlScope $ do
+  flip evalStateT tlScope $ evalContT $ do
     defineVar "std"
     ref <- liftIO $ newIORef Map.empty
     writeVar "std" $ Object "Std" ref
@@ -174,8 +174,10 @@ evalSub name args = do
     Subroutine { params, body } -> do
       bindings <- liftIO $ newIORef $ Map.fromList $ zip params args
       let newScope = childScope scope bindings
-      flip evalStateT newScope $ evalContT $ callCC $ \ret ->
-        mapM_ (evalStmt ret) body >> pure Null
+      put newScope
+      result <- callCC $ \ret -> mapM_ (evalStmt ret) body >> pure Null
+      put scope
+      pure result 
     Prim name -> error "TODO eval Prim"
 
 evalMethod :: Interpreter a m => Text -> Value -> [Value] -> m Value
@@ -190,8 +192,10 @@ evalMethod metName obj args =
           paramBindings <- liftIO $ newIORef $ Map.fromList $ zip params args
           let objScope = childScope (topLevelScope scope) bindings 
               newScope = childScope objScope paramBindings
-          flip evalStateT newScope $ evalContT $ callCC $ \ret ->
-            mapM_ (evalStmt ret) body >> pure Null
+          put newScope
+          result <- callCC $ \ret -> mapM_ (evalStmt ret) body >> pure Null
+          put scope
+          pure result
         Just (Prim name) -> case name of
           "print" -> primPrint args
           _ -> error "METHOD NOT FOUND"
@@ -221,9 +225,9 @@ primPrint args =
                     then error "NOT ENOUGH ARGUMENTS FOR FORMAT STRING"
                     else t
           go t (v:vs) = if "{}" `Text.isInfixOf` t
-                        then let (pre, post) = t `Text.breakOn` "{}"
+                        then let (pre, post) = Text.breakOn "{}" t
                              in pre <> Text.pack (show v) <> go (Text.drop 2 post) vs
-                        else error "TOO MANY ARGUMENTS FOR FORMAT STRING"
+                        else error $ "TOO MANY ARGUMENTS FOR FORMAT STRING"
           str = go fstr vals
       liftIO $ putStrLn $ Text.unpack str
       pure Null
