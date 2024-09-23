@@ -1,7 +1,7 @@
 module Interpret where
 
 import Ast qualified
-import Control.Monad (when)
+import Control.Monad (forM_, when)
 import Control.Monad.Cont
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.State (evalStateT, get, MonadState)
@@ -24,13 +24,24 @@ data Value
   | Boolean Bool
   | Number Scientific
   | Object Text (IORef (Map Text Value))
-  | Array Int (IOVector Value)
+  | Array (IORef (Int, IOVector Value))
 
-data Subroutine a = Subroutine
+instance Show Value where
+  show = \case
+    Null -> "null"
+    Str t -> Text.unpack t
+    Boolean b -> if b then "true" else "false"
+    Number n -> show n
+    Object _ _ -> "object"
+    Array _ -> "array"
+
+data Subroutine a
+  = Subroutine
   { name :: Text
   , params :: [Text]
   , body :: [Ast.Stmt a]
   }
+  | Prim Text
 
 mkSubroutine :: Text -> [Text] -> [Ast.Stmt a] -> Subroutine a
 mkSubroutine name params body = Subroutine { name, params, body }
@@ -67,6 +78,9 @@ topLevelScope scope = case scope.parent of
   Nothing -> scope
   Just parent -> topLevelScope parent
 
+std :: ClassDef a
+std = ClassDef { name = "Std", members = [], methods = Map.fromList [("print", Prim "print")] }
+
 mkTopLevelScope :: MonadIO m => [Ast.TopLevelDecl a] -> m (Scope a)
 mkTopLevelScope decls = do
   bindings <- liftIO $ newIORef bs
@@ -81,7 +95,7 @@ mkTopLevelScope decls = do
         Ast.Subroutine _ ident params body -> Just (ident, mkSubroutine ident params body)
         _ -> Nothing
     classDefs =
-      Map.fromList $ flip mapMaybe decls $ \case
+      Map.fromList $ (("Std", std):) $ flip mapMaybe decls $ \case
         Ast.ClassDecl _ ident items -> Just (ident, mkClassDef ident items)
         _ -> Nothing
 
@@ -139,18 +153,24 @@ lookupClassDef name = do
 interpret :: Ast.Program a -> IO ()
 interpret (Ast.Program decls) = do
   tlScope <- mkTopLevelScope decls
-  flip evalStateT tlScope $ evalSub "main" []
+  flip evalStateT tlScope $ do
+    defineVar "std"
+    ref <- liftIO $ newIORef Map.empty
+    writeVar "std" $ Object "Std" ref
+    evalSub "main" []
   pure ()
 
 evalSub :: Interpreter a m => Text -> [Value] -> m Value
 evalSub name args = do
   scope <- get
-  Subroutine { params, body } <- lookupSubroutine name
-  bindings <- liftIO $ newIORef $ Map.fromList $ zip params args
-  let newScope = childScope scope bindings
-  flip evalStateT newScope $ evalContT $ callCC $ \ret ->
-    mapM_ (evalStmt ret) body >> pure Null
-  --evalContT $ callCC $ \ret -> flip evalStateT newScope (mapM_ (evalStmt ret) body)
+  sub <- lookupSubroutine name
+  case sub of
+    Subroutine { params, body } -> do
+      bindings <- liftIO $ newIORef $ Map.fromList $ zip params args
+      let newScope = childScope scope bindings
+      flip evalStateT newScope $ evalContT $ callCC $ \ret ->
+        mapM_ (evalStmt ret) body >> pure Null
+    Prim name -> error "TODO eval Prim"
 
 evalMethod :: Interpreter a m => Text -> Value -> [Value] -> m Value
 evalMethod metName obj args =
@@ -166,14 +186,42 @@ evalMethod metName obj args =
               newScope = childScope objScope paramBindings
           flip evalStateT newScope $ evalContT $ callCC $ \ret ->
             mapM_ (evalStmt ret) body >> pure Null
+        Just (Prim name) -> case name of
+          "print" -> primPrint args
+          _ -> error "METHOD NOT FOUND"
+    Array ref -> case metName of
+      "push" -> do
+         let newItems = length args
+             grow = readIORef ref >>= \(size, v) -> do
+                      when (size + newItems >= M.length v) $ do
+                        v' <- M.grow v (M.length v)
+                        writeIORef ref (size, v')
+                        grow
+         liftIO $ do
+           grow
+           (size, vec) <- readIORef ref
+           forM_ (zip [0..] args) $ \(i, val) -> M.write vec (size + i) val
+           writeIORef ref (size + 1, vec)
+           pure Null
+      _ -> error "METHOND NOT FOUND"
+    Null -> error "VALUE IS NULL"
     _ -> error "NOT AN OBJECT"
 
-{-
-data Inv a
-  = SubR a Ident [Expr a]
-  | Met a (Expr a) Ident [Expr a]
-  deriving (Eq, Show)
--}
+primPrint :: Interpreter a m => [Value] -> m Value
+primPrint args =
+  case args of
+    (Str fstr : vals) -> do
+      let go t [] = if "{}" `Text.isInfixOf` t
+                    then error "NOT ENOUGH ARGUMENTS FOR FORMAT STRING"
+                    else t
+          go t (v:vs) = if "{}" `Text.isInfixOf` t
+                        then let (pre, post) = t `Text.breakOn` "{}"
+                             in pre <> Text.pack (show v) <> go (Text.drop 2 post) vs
+                        else error "TOO MANY ARGUMENTS FOR FORMAT STRING"
+          str = go fstr vals
+      liftIO $ putStrLn $ Text.unpack str
+      pure Null
+    _ -> error "MISSING FORMAT STRING"
 
 evalExpr :: Interpreter a m => Ast.Expr a -> m Value
 evalExpr = \case
@@ -190,17 +238,19 @@ evalExpr = \case
     evalMethod metName obj' args'
   Ast.Array _ exprs -> do
     vs <- mapM evalExpr exprs
-    let v :: Vector Value = V.fromList vs
-    v' :: IOVector Value <- liftIO $ V.thaw v
-    pure $ Array (length exprs) v' 
+    ref <- liftIO $ do
+      let vec :: Vector Value = V.fromList vs
+      vec' :: IOVector Value <- V.thaw vec
+      newIORef (length exprs, vec')
+    pure $ Array ref
   Ast.Index _ lexpr rexpr -> do
     a <- evalExpr lexpr
     i <- evalExpr rexpr
     case (a, i) of
-      (Array _ vs, Number n) | isInteger n -> do
+      (Array ref, Number n) | isInteger n -> do
          let idx = fromJust $ toBoundedInteger n
-         liftIO $ M.read vs idx
-      (Array _ _, _) -> error "index is not an integer"
+         liftIO $ readIORef ref >>= \(_, vs) -> M.read vs idx -- TODO bounds check
+      (Array _, _) -> error "index is not an integer"
       (_,_) -> error "only arrays can be indexed"
   Ast.Object _ ident bs -> do
     let evalBinding (ident, expr) = (ident,) <$> evalExpr expr
@@ -256,7 +306,7 @@ valEq (Str s1) (Str s2) = Boolean (s1 == s2)
 valEq (Boolean b1) (Boolean b2) = Boolean (b1 == b2)
 valEq (Number n1) (Number n2) = Boolean (n1 == n2)
 valEq (Object n1 o1) (Object n2 o2) = error "TODO"
-valEq (Array s1 v1) (Array s2 v2) = error "TODO"
+valEq (Array r1) (Array r2) = error "TODO"
 valEq _ _ = Boolean False
 
 valNeq Null Null = Boolean False
@@ -264,19 +314,8 @@ valNeq (Str s1) (Str s2) = Boolean (s1 /= s2)
 valNeq (Boolean b1) (Boolean b2) = Boolean (b1 /= b2)
 valNeq (Number n1) (Number n2) = Boolean (n1 /= n2)
 valNeq (Object n1 o1) (Object n2 o2) = error "TODO"
-valNeq (Array s1 v1) (Array s2 v2) = error "TODO"
+valNeq (Array r1) (Array r2) = error "TODO"
 valNeq _ _ = Boolean False
-
-{-
-data Stmt a
-  = VarDecl a Ident
-  | Assignment a (LVal a) (Expr a)
-  | IfThenElse a (Expr a) (Body a) (Maybe (Body a))
-  | ExprStmt a (Expr a)
-  | WhileStmt a (Expr a) (Body a)
-  | Return a (Expr a)
-  deriving (Eq, Show)
--}
 
 evalStmt :: Interpreter a m => (Value -> m ()) -> Ast.Stmt a -> m ()
 evalStmt ret = \case
@@ -290,9 +329,11 @@ evalStmt ret = \case
         v <- evalExpr expr
         arr <- readVar ident
         case arr of
-          Array size ref -> if idx >= 0 && idx < size
-                            then liftIO $ M.write ref idx v
-                            else error "INDEX OUT OF BOUNDS"
+          Array ref -> liftIO $ do
+            (size, vec) <- readIORef ref
+            if idx >= 0 && idx < size
+            then M.write vec idx v
+            else error "INDEX OUT OF BOUNDS"
           _ -> error "NOT AN ARRAY"
       _ -> error "INDEX MUST BE AN INTEGER"
   Ast.IfThenElse _ cond thenBranch elseBranch -> do
