@@ -292,10 +292,11 @@ evalExpr = \case
          liftIO $ readIORef ref >>= \(_, vs) -> M.read vs idx -- TODO bounds check
       (Array _, _) -> throwError (Err TypeError loc "index is not an integer")
       (_,_) -> throwError (Err TypeError loc "only arrays can be indexed")
-  Ast.Object _ ident bs -> do
+  Ast.Object loc ident bs -> do
     let evalBinding (ident, expr) = (ident,) <$> evalExpr expr
     bindings <- Map.fromList <$> mapM evalBinding bs
     ref <- liftIO $ newIORef bindings
+    classDef <- lookupClassDef loc ident
     -- TODO verify bindings match the class definition
     pure $ Object ident ref
 
