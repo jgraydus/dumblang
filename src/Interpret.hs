@@ -7,6 +7,7 @@ import Control.Monad.Except
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.State
 import Data.Foldable (foldl')
+import Data.Function ((&))
 import Data.IORef
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -107,22 +108,44 @@ mkTopLevelScope source decls = do
         Ast.ClassDecl _ ident items -> Just (ident, mkClassDef ident items)
         _ -> Nothing
 
-data InterpreterError
-  = SubroutineNotFound Text
-  | ClassDefNotFound Text
-  | VarNotDefined Text
-  | MethodNotFound Text
+data ErrorType
+  = SubroutineNotFound
+  | ClassDefNotFound
+  | VarNotDefined
+  | MethodNotFound
   | ValueIsNull
-  | NotAnObject Value
-  | FormatError Text
-  | TypeError Text
-  | IndexOutOfBounds Int
+  | NotAnObject
+  | FormatError
+  | TypeError
+  | IndexOutOfBounds
   deriving Show
 
-type Interpreter a m = (MonadError InterpreterError m, MonadCont m, MonadState (Scope a) m, MonadIO m)
+data InterpreterError a = Err ErrorType a Text
 
-readVar :: Interpreter a m => Text -> m Value
-readVar name = get >>= go
+class DisplayError a where
+  displayError :: Text -> InterpreterError a -> String
+
+instance DisplayError a where
+  displayError _ (Err ty _ desc) = (show ty) <> ": " <> Text.unpack desc
+
+instance {-# OVERLAPPING #-} DisplayError (Int, Int) where
+  displayError source (Err ty loc@(lineNum, colNum) desc) =
+    let line = Text.lines source & drop (lineNum-1) & head
+     in show ty <> " at " <> show loc <> ":\n" <>
+        "|\n" <>
+        "| " <> Text.unpack line <> "\n" <>
+        "|" <> (repeat ' ' & take colNum) <> "^\n" <>
+        Text.unpack desc 
+
+type Interpreter a m =
+  ( MonadError (InterpreterError a) m
+  , MonadCont m
+  , MonadState (Scope a) m
+  , MonadIO m
+  )
+
+readVar :: Interpreter a m => a -> Text -> m Value
+readVar loc name = get >>= go
   where
     go scope = do
       bindings <- liftIO $ readIORef scope.bindings
@@ -130,46 +153,46 @@ readVar name = get >>= go
         Just v -> pure v
         Nothing -> case scope.parent of
                      Just parent -> go parent
-                     Nothing -> throwError (VarNotDefined name)
+                     Nothing -> throwError (Err VarNotDefined loc name)
 
 defineVar :: Interpreter a m => Text -> m ()
 defineVar name = do
   scope <- get
   liftIO $ modifyIORef scope.bindings (Map.insert name Null)
 
-writeVar :: Interpreter a m => Text -> Value -> m ()
-writeVar name value = get >>= go
+writeVar :: Interpreter a m => a -> Text -> Value -> m ()
+writeVar loc name value = get >>= go
   where
     go scope = do
       bindings <- liftIO $ readIORef scope.bindings
       case Map.lookup name bindings of
         Just _ -> liftIO $ modifyIORef (scope.bindings) (Map.insert name value)
         Nothing -> case scope.parent of
-                     Nothing -> throwError (VarNotDefined name)
+                     Nothing -> throwError (Err VarNotDefined loc name)
                      Just parent -> go parent
 
-lookupSubroutine :: Interpreter a m => Text -> m (Subroutine a)
-lookupSubroutine name = get >>= go
+lookupSubroutine :: Interpreter a m => a -> Text -> m (Subroutine a)
+lookupSubroutine loc name = get >>= go
   where
     go s = case Map.lookup name s.subroutines of
       Just s -> pure s
       Nothing -> case s.parent of
         Just p -> go p
-        Nothing -> throwError (SubroutineNotFound name)
+        Nothing -> throwError (Err SubroutineNotFound loc name)
 
-lookupClassDef :: Interpreter a m => Text -> m (ClassDef a)
-lookupClassDef name = get >>= go
+lookupClassDef :: Interpreter a m => a -> Text -> m (ClassDef a)
+lookupClassDef loc name = get >>= go
   where
     go s = case Map.lookup name s.classDefs of
       Just c -> pure c
       Nothing -> case s.parent of
         Just p -> go p
-        Nothing -> throwError (ClassDefNotFound name)
+        Nothing -> throwError (Err ClassDefNotFound loc name)
 
-evalSub :: Interpreter a m => Text -> [Value] -> m Value
-evalSub name args = do
+evalSub :: Interpreter a m => a -> Text -> [Value] -> m Value
+evalSub loc name args = do
   scope <- get
-  sub <- lookupSubroutine name
+  sub <- lookupSubroutine loc name
   case sub of
     Subroutine { params, body } -> do
       bindings <- liftIO $ newIORef $ Map.fromList $ zip params args
@@ -180,13 +203,13 @@ evalSub name args = do
       pure result
     Prim name -> error "TODO eval Prim"
 
-evalMethod :: Interpreter a m => Text -> Value -> [Value] -> m Value
-evalMethod metName obj args =
+evalMethod :: Interpreter a m => a -> Text -> Value -> [Value] -> m Value
+evalMethod loc metName obj args =
   case obj of
     Object name bindings -> do
-      ClassDef { methods } <- lookupClassDef name
+      ClassDef { methods } <- lookupClassDef loc name
       case Map.lookup metName methods of
-        Nothing -> throwError (MethodNotFound metName)
+        Nothing -> throwError (Err MethodNotFound loc metName)
         Just (Subroutine { name, params, body }) -> do
           scope <- get
           paramBindings <- liftIO $ newIORef $ Map.fromList $ zip params args
@@ -197,8 +220,8 @@ evalMethod metName obj args =
           put scope
           pure result
         Just (Prim name) -> case name of
-          "print" -> primPrint args
-          _ -> throwError (MethodNotFound name)
+          "print" -> primPrint loc args
+          _ -> throwError (Err MethodNotFound loc name)
     Array ref -> case metName of
       "push" -> do
          let newItems = length args
@@ -213,44 +236,46 @@ evalMethod metName obj args =
            forM_ (zip [0..] args) $ \(i, val) -> M.write vec (size + i) val
            writeIORef ref (size + 1, vec)
            pure Null
-      _ -> throwError (MethodNotFound metName)
-    Null -> throwError (ValueIsNull)
-    _ -> throwError (NotAnObject obj)
+      _ -> throwError (Err MethodNotFound loc metName)
+    Null -> throwError (Err ValueIsNull loc "")
+    _ -> throwError (Err NotAnObject loc "")
 
-primPrint :: Interpreter a m => [Value] -> m Value
-primPrint args =
+primPrint :: Interpreter a m => a -> [Value] -> m Value
+primPrint loc args =
   case args of
     (Str fstr : vals) -> do
       let go t [] = if "{}" `Text.isInfixOf` t
-                    then throwError (FormatError "too few args for format string")
+                    then throwError (Err FormatError loc "too few args for format string")
                     else pure t
           go t (v:vs) = if "{}" `Text.isInfixOf` t
                         then do
                           let (pre, post) = Text.breakOn "{}" t
                           rest <- go (Text.drop 2 post) vs
                           pure $ pre <> Text.pack (show v) <> rest
-                        else throwError (FormatError "too many args for format string")
+                        else throwError (Err FormatError loc "too many args for format string")
       str <- go fstr vals
       liftIO $ putStrLn $ Text.unpack str
       pure Null
-    _ -> throwError (FormatError "missing format string")
+    _ -> throwError (Err FormatError loc "missing format string")
 
 evalExpr :: Interpreter a m => Ast.Expr a -> m Value
 evalExpr = \case
-  Ast.Id _ ident -> readVar ident
+  Ast.Id loc ident -> readVar loc ident
   Ast.Literal _ lit -> evalLit lit
-  Ast.Negate _ expr -> evalExpr expr >>= neg
+  Ast.Negate loc expr -> evalExpr expr >>= \case
+    Number n -> pure . Number $ (-1) * n
+    _ -> throwError (Err TypeError loc "value is not a number")
   Ast.BinaryOp _ binOp l r -> do
     lv <- evalExpr l
     rv <- evalExpr r
     evalBinOp binOp lv rv
-  Ast.Invoke _ (Ast.SubR _ ident args) -> do
+  Ast.Invoke loc (Ast.SubR _ ident args) -> do
     args' <- mapM evalExpr args
-    evalSub ident args'
-  Ast.Invoke _ (Ast.Met _ obj metName args) -> do
+    evalSub loc ident args'
+  Ast.Invoke loc (Ast.Met _ obj metName args) -> do
     obj' <- evalExpr obj
     args' <- mapM evalExpr args
-    evalMethod metName obj' args'
+    evalMethod loc metName obj' args'
   Ast.Array _ exprs -> do
     vs <- mapM evalExpr exprs
     ref <- liftIO $ do
@@ -258,15 +283,15 @@ evalExpr = \case
       vec' :: IOVector Value <- V.thaw vec
       newIORef (length exprs, vec')
     pure $ Array ref
-  Ast.Index _ lexpr rexpr -> do
+  Ast.Index loc lexpr rexpr -> do
     a <- evalExpr lexpr
     i <- evalExpr rexpr
     case (a, i) of
       (Array ref, Number n) | isInteger n -> do
          let idx = fromJust $ toBoundedInteger n
          liftIO $ readIORef ref >>= \(_, vs) -> M.read vs idx -- TODO bounds check
-      (Array _, _) -> throwError (TypeError "index is not an integer")
-      (_,_) -> throwError (TypeError "only arrays can be indexed")
+      (Array _, _) -> throwError (Err TypeError loc "index is not an integer")
+      (_,_) -> throwError (Err TypeError loc "only arrays can be indexed")
   Ast.Object _ ident bs -> do
     let evalBinding (ident, expr) = (ident,) <$> evalExpr expr
     bindings <- Map.fromList <$> mapM evalBinding bs
@@ -279,11 +304,6 @@ evalLit = \case
   Ast.Number _ n -> pure $ Number n
   Ast.Str _ t -> pure $ Str t
   Ast.Boolean _ b -> pure $ Boolean b
-
-neg :: Interpreter a m => Value -> m Value
-neg = \case
-  Number n -> pure . Number $ (-1) * n
-  _ -> throwError (TypeError "value is not a number")
 
 evalBinOp :: Interpreter a m => Ast.BinOp -> Value -> Value -> m Value
 evalBinOp tag lv rv = pure $ case tag of
@@ -333,46 +353,47 @@ valNeq _ _ = Boolean False
 evalStmt :: Interpreter a m => (Value -> m ()) -> Ast.Stmt a -> m ()
 evalStmt ret = \case
   Ast.VarDecl _ ident -> defineVar ident
-  Ast.Assignment _ (Ast.IdLVal _ ident) expr -> evalExpr expr >>= writeVar ident
-  Ast.Assignment _ (Ast.ArrLVal _ ident idxExpr) expr -> do
+  Ast.Assignment loc (Ast.IdLVal _ ident) expr -> evalExpr expr >>= writeVar loc ident
+  Ast.Assignment loc (Ast.ArrLVal _ ident idxExpr) expr -> do
     i <- evalExpr idxExpr
     case i of
       Number n | isInteger n -> do
         let idx = fromJust $ toBoundedInteger n
         v <- evalExpr expr
-        arr <- readVar ident
+        arr <- readVar loc ident
         case arr of
           Array ref -> do
             (size, vec) <- liftIO $ readIORef ref
             if idx >= 0 && idx < size
             then liftIO $ M.write vec idx v
-            else throwError (IndexOutOfBounds idx)
-          _ -> throwError (TypeError "attempting to index a value that is not an array")
-      _ -> throwError (TypeError "index must be an integer")
-  Ast.IfThenElse _ cond thenBranch elseBranch -> do
+            else throwError (Err IndexOutOfBounds loc (Text.pack $ show idx))
+          _ -> throwError (Err TypeError loc "attempting to index a value that is not an array")
+      _ -> throwError (Err TypeError loc "index must be an integer")
+  Ast.IfThenElse loc cond thenBranch elseBranch -> do
     c <- evalExpr cond
     case c of
       Boolean b -> mapM_ (evalStmt ret) $ if b then thenBranch
                                                else fromMaybe [] elseBranch
-      _ -> throwError (TypeError "condition must be a boolean")
+      _ -> throwError (Err TypeError loc "condition must be a boolean")
   Ast.ExprStmt _ expr -> evalExpr expr >> pure ()
-  Ast.WhileStmt _ cond body -> do
+  Ast.WhileStmt loc cond body -> do
     let loop c b = do
           c' <- evalExpr cond
           case c' of
             Boolean c'' -> when c'' $ mapM_ (evalStmt ret) b >> loop c b
-            _ -> throwError (TypeError "condition must be a boolean")
+            _ -> throwError (Err TypeError loc "condition must be a boolean")
     loop cond body
   Ast.Return _ expr -> evalExpr expr >>= ret
 
-interpret :: (MonadIO m, MonadError String m) => Text -> Ast.Program a -> m ()
+interpret :: (DisplayError a, MonadIO m, MonadError String m) => Text -> Ast.Program a -> m ()
 interpret source (Ast.Program decls) = do
   tlScope <- mkTopLevelScope source decls
   result <- flip evalStateT tlScope $ evalContT $ runExceptT $ do
     defineVar "std"
     ref <- liftIO $ newIORef Map.empty
-    writeVar "std" $ Object "Std" ref
-    evalSub "main" []
+    writeVar (error "TODO") "std" $ Object "Std" ref
+    evalSub (error "TODO") "main" []
   case result of
-    Left e -> throwError (show e)
+    Left e -> throwError (displayError source e)
     Right _ -> pure ()
+

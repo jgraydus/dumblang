@@ -8,5 +8,9 @@ main = do
   args <- getArgs
   case args of
     [] -> pure ()
-    (path:_) -> run path >> pure ()
+    (path:_) -> do
+       result <- run path
+       case result of
+         Left err -> putStrLn err
+         Right _ -> pure ()
 

@@ -11,7 +11,7 @@ class foo {
   }
 
   def setY(newY) {
-    y = newY
+    x = newY
   }
 
   def swap {
