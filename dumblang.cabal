@@ -39,7 +39,7 @@ library
         base,
         containers,
         megaparsec,
-        mtl,
+        mtl >= 2.3.1,
         parser-combinators,
         scientific,
         text,
