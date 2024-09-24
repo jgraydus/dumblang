@@ -188,8 +188,8 @@ programP = Program <$> do
   pure ds
 
 parse :: MonadError String m => FilePath -> TokStream -> m (Program (Int, Int))
-parse filePath tokens =
-  case Megaparsec.parse programP filePath tokens of
+parse filePath tks =
+  case Megaparsec.parse programP filePath tks of
     Left e -> throwError (errorBundlePretty e)
     Right result -> pure result
 

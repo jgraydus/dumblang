@@ -16,9 +16,18 @@ import Data.Scientific
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Vector (Vector)
+import Data.Vector.Generic ((!))
 import Data.Vector.Generic qualified as V
 import Data.Vector.Mutable (IOVector)
 import Data.Vector.Mutable qualified as M
+import Text.Read (readMaybe)
+
+type Interpreter a m =
+  ( MonadError (InterpreterError a) m
+  , MonadCont m
+  , MonadState (Scope a) m
+  , MonadIO m
+  )
 
 data Value
   = Null
@@ -36,6 +45,35 @@ instance Show Value where
     Number n -> show n
     Object _ _ -> "object"
     Array _ -> "array"
+
+valueEq :: Interpreter a m => Value -> Value -> m Bool
+valueEq Null Null = pure True
+valueEq (Str s1) (Str s2) = pure $ s1 == s2
+valueEq (Boolean b1) (Boolean b2) = pure $ b1 == b2
+valueEq (Number n1) (Number n2) = pure $ n1 == n2
+valueEq (Object t1 o1) (Object t2 o2) = callCC $ \ret -> do
+  when (t1 /= t2) (ret False)
+  let go [] [] = ret True
+      go ((k1,v1):rs1) ((k2,v2):rs2) =
+        if k1 /= k2 then ret False else do
+          r <- valueEq v1 v2
+          if not r then ret False else go rs1 rs2
+      go _ _ = ret False
+  o1' <- liftIO $ readIORef o1
+  o2' <- liftIO $ readIORef o2
+  go (Map.toAscList o1') (Map.toAscList o2')
+  pure True
+valueEq (Array r1) (Array r2) = callCC $ \ret -> do
+  (s1, vec1) <- liftIO $ readIORef r1
+  (s2, vec2) <- liftIO $ readIORef r2
+  when (s1 /= s2) (ret False)
+  forM_ [0..s1-1] $ \i -> do
+    v1 <- liftIO $ M.read vec1 i
+    v2 <- liftIO $ M.read vec2 i
+    r <- valueEq v1 v2
+    when (not r) (ret False)
+  pure True
+valueEq _ _ = pure False 
 
 data Subroutine a
   = Subroutine
@@ -130,6 +168,7 @@ data ErrorType
   | TypeError
   | IndexOutOfBounds
   | ArgumentError
+  | ParseError
   deriving Show
 
 data InterpreterError a = Err ErrorType a Text
@@ -148,13 +187,6 @@ instance {-# OVERLAPPING #-} DisplayError (Int, Int) where
         "| " <> Text.unpack line <> "\n" <>
         "|" <> (repeat ' ' & take colNum) <> "^\n" <>
         Text.unpack desc 
-
-type Interpreter a m =
-  ( MonadError (InterpreterError a) m
-  , MonadCont m
-  , MonadState (Scope a) m
-  , MonadIO m
-  )
 
 readVar :: Interpreter a m => a -> Text -> m Value
 readVar loc name = get >>= go
@@ -251,7 +283,7 @@ evalMethod loc metName obj args =
            grow
            (size, vec) <- readIORef ref
            forM_ (zip [0..] args) $ \(i, val) -> M.write vec (size + i) val
-           writeIORef ref (size + 1, vec)
+           writeIORef ref (size + newItems, vec)
            pure Null
       _ -> throwError (Err MethodNotFound loc metName)
     Null -> throwError (Err ValueIsNull loc "")
@@ -290,7 +322,11 @@ primFloor loc [v] = unwrapNumber loc v >>= pure . Number . fromIntegral . floor 
 primFloor loc _ = throwError (Err ArgumentError loc "expected one argument")
 
 primParseNumber :: Interpreter a m => a -> [Value] -> m Value
-primParseNumber loc [Str s] = pure . Number . read . Text.unpack $ s  -- TODO readMaybe
+primParseNumber loc [Str s] = do
+  let v = s & Text.unpack & readMaybe
+  case v of
+    Nothing -> throwError (Err ParseError loc "parse failed")
+    Just n -> pure $ Number n
 primParseNumber loc [_] = throwError (Err TypeError loc "expected a string")
 primParseNumber loc _ = throwError (Err ArgumentError loc "expected one argument")
 
@@ -390,22 +426,10 @@ valLt = numberBinOp (<) Boolean
 valLte = numberBinOp (<=) Boolean
 
 valEq :: Interpreter a m => Value -> Value -> m Value
-valEq Null Null = pure $ Boolean True
-valEq (Str s1) (Str s2) = pure $ Boolean (s1 == s2)
-valEq (Boolean b1) (Boolean b2) = pure $ Boolean (b1 == b2)
-valEq (Number n1) (Number n2) = pure $ Boolean (n1 == n2)
-valEq (Object n1 o1) (Object n2 o2) = error "TODO"
-valEq (Array r1) (Array r2) = error "TODO"
-valEq _ _ = pure $ Boolean False
+valEq v1 v2 = Boolean <$> valueEq v1 v2
 
 valNeq :: Interpreter a m => Value -> Value -> m Value
-valNeq Null Null = pure $ Boolean False
-valNeq (Str s1) (Str s2) = pure $ Boolean (s1 /= s2)
-valNeq (Boolean b1) (Boolean b2) = pure $ Boolean (b1 /= b2)
-valNeq (Number n1) (Number n2) = pure $ Boolean (n1 /= n2)
-valNeq (Object n1 o1) (Object n2 o2) = error "TODO"
-valNeq (Array r1) (Array r2) = error "TODO"
-valNeq _ _ = pure $ Boolean True
+valNeq v1 v2 = Boolean . not <$> valueEq v1 v2
 
 evalStmt :: Interpreter a m => (Value -> m ()) -> Ast.Stmt a -> m ()
 evalStmt ret = \case

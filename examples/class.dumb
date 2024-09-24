@@ -13,21 +13,24 @@ class foo {
   def setY(newY) {
     x = newY
   }
-
-  def swap {
-    var t
-    t = x
-    var s
-    s = y
-    setX(s)
-    setY(t) 
-  }
 }
 
 def main {
-  var foo
-  foo = foo { x = 42, y = "bar" }
-  foo.swap()
-  foo.print()
+  var f1
+  var f2
+  f1 = foo { x = 42, y = "bar" }
+  f2 = foo { x = 5, y = "bar" }
+  std.print("{}", f1 == f2)
+  f1.setX(5)
+  std.print("{}", f1 == f2)
+
+  var a1
+  var a2
+  a1 = [1, 2, 3, "foo"]
+  a2 = [1, 2, 3]
+
+  std.print("{}", a1 == a2)
+  a2.push("foo")
+  std.print("{}", a1 == a2)
 }
 
