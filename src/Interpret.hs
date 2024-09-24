@@ -265,10 +265,10 @@ evalExpr = \case
   Ast.Negate loc expr -> evalExpr expr >>= \case
     Number n -> pure . Number $ (-1) * n
     _ -> throwError (Err TypeError loc "value is not a number")
-  Ast.BinaryOp _ binOp l r -> do
+  Ast.BinaryOp loc binOp l r -> do
     lv <- evalExpr l
     rv <- evalExpr r
-    evalBinOp binOp lv rv
+    evalBinOp loc binOp lv rv
   Ast.Invoke loc (Ast.SubR _ ident args) -> do
     args' <- mapM evalExpr args
     evalSub loc ident args'
@@ -306,50 +306,52 @@ evalLit = \case
   Ast.Str _ t -> pure $ Str t
   Ast.Boolean _ b -> pure $ Boolean b
 
-evalBinOp :: Interpreter a m => Ast.BinOp -> Value -> Value -> m Value
-evalBinOp tag lv rv = pure $ case tag of
-  Ast.Add                 -> valAdd lv rv
-  Ast.Sub                 -> valSub lv rv
-  Ast.Mult                -> valMul lv rv
-  Ast.Div                 -> valDiv lv rv
-  Ast.GreaterThan         -> valGt  lv rv
-  Ast.GreaterThanOrEquals -> valGte lv rv
-  Ast.LessThan            -> valLt  lv rv
-  Ast.LessThanOrEquals    -> valLte lv rv
+evalBinOp :: Interpreter a m => a -> Ast.BinOp -> Value -> Value -> m Value
+evalBinOp loc tag lv rv = case tag of
+  Ast.Add                 -> valAdd loc lv rv
+  Ast.Sub                 -> valSub loc lv rv
+  Ast.Mult                -> valMul loc lv rv
+  Ast.Div                 -> valDiv loc lv rv
+  Ast.GreaterThan         -> valGt  loc lv rv
+  Ast.GreaterThanOrEquals -> valGte loc lv rv
+  Ast.LessThan            -> valLt  loc lv rv
+  Ast.LessThanOrEquals    -> valLte loc lv rv
   Ast.Equals              -> valEq  lv rv
   Ast.NotEquals           -> valNeq lv rv
 
-numberBinOp :: (Scientific -> Scientific -> a) -> (a -> Value) -> Value -> Value -> Value
-numberBinOp op toVal (Number n1) (Number n2) = toVal (n1 `op` n2)
-numberBinOp _ _ _ _ = error "TYPE ERROR"
+numberBinOp :: Interpreter a m => (Scientific -> Scientific -> b) -> (b -> Value) -> a -> Value -> Value -> m Value
+numberBinOp op toVal _ (Number n1) (Number n2) = pure $ toVal (n1 `op` n2)
+numberBinOp _ _ loc _ _ = throwError (Err TypeError loc "")
 
-valAdd, valSub, valMul, valDiv :: Value -> Value -> Value
+valAdd, valSub, valMul, valDiv :: Interpreter a m => a -> Value -> Value -> m Value
 valAdd = numberBinOp (+) Number
 valSub = numberBinOp (-) Number
 valMul = numberBinOp (*) Number
 valDiv = numberBinOp (/) Number
 
-valGt, valGte, valLt, valLte, valEq, valNeq :: Value -> Value -> Value
+valGt, valGte, valLt, valLte :: Interpreter a m => a -> Value -> Value -> m Value
 valGt = numberBinOp (>) Boolean
 valGte = numberBinOp (>=) Boolean
 valLt = numberBinOp (<) Boolean
 valLte = numberBinOp (<=) Boolean
 
-valEq Null Null = Boolean True
-valEq (Str s1) (Str s2) = Boolean (s1 == s2)
-valEq (Boolean b1) (Boolean b2) = Boolean (b1 == b2)
-valEq (Number n1) (Number n2) = Boolean (n1 == n2)
+valEq :: Interpreter a m => Value -> Value -> m Value
+valEq Null Null = pure $ Boolean True
+valEq (Str s1) (Str s2) = pure $ Boolean (s1 == s2)
+valEq (Boolean b1) (Boolean b2) = pure $ Boolean (b1 == b2)
+valEq (Number n1) (Number n2) = pure $ Boolean (n1 == n2)
 valEq (Object n1 o1) (Object n2 o2) = error "TODO"
 valEq (Array r1) (Array r2) = error "TODO"
-valEq _ _ = Boolean False
+valEq _ _ = pure $ Boolean False
 
-valNeq Null Null = Boolean False
-valNeq (Str s1) (Str s2) = Boolean (s1 /= s2)
-valNeq (Boolean b1) (Boolean b2) = Boolean (b1 /= b2)
-valNeq (Number n1) (Number n2) = Boolean (n1 /= n2)
+valNeq :: Interpreter a m => Value -> Value -> m Value
+valNeq Null Null = pure $ Boolean False
+valNeq (Str s1) (Str s2) = pure $ Boolean (s1 /= s2)
+valNeq (Boolean b1) (Boolean b2) = pure $ Boolean (b1 /= b2)
+valNeq (Number n1) (Number n2) = pure $ Boolean (n1 /= n2)
 valNeq (Object n1 o1) (Object n2 o2) = error "TODO"
 valNeq (Array r1) (Array r2) = error "TODO"
-valNeq _ _ = Boolean False
+valNeq _ _ = pure $ Boolean True
 
 evalStmt :: Interpreter a m => (Value -> m ()) -> Ast.Stmt a -> m ()
 evalStmt ret = \case
