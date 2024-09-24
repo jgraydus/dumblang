@@ -13,6 +13,7 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromJust, fromMaybe, mapMaybe)
 import Data.Scientific
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Vector (Vector)
@@ -169,6 +170,7 @@ data ErrorType
   | IndexOutOfBounds
   | ArgumentError
   | ParseError
+  | ObjectInitError
   deriving Show
 
 data InterpreterError a = Err ErrorType a Text
@@ -331,7 +333,7 @@ primParseNumber loc [_] = throwError (Err TypeError loc "expected a string")
 primParseNumber loc _ = throwError (Err ArgumentError loc "expected one argument")
 
 primInput :: Interpreter a m => a -> [Value] -> m Value
-primInput loc [] = liftIO $ getLine >>= pure . Str . Text.pack
+primInput _ [] = liftIO $ getLine >>= pure . Str . Text.pack
 primInput loc _ = throwError (Err ArgumentError loc "no arguments expected")
 
 
@@ -387,7 +389,18 @@ evalExpr = \case
     bindings <- Map.fromList <$> mapM evalBinding bs
     ref <- liftIO $ newIORef bindings
     classDef <- lookupClassDef loc ident
-    -- TODO verify bindings match the class definition
+    let members = Set.fromList classDef.members
+        bound = Set.fromList $ Map.keys bindings
+        missing = Set.difference members bound
+        extra = Set.difference bound members
+    when (Set.size missing > 0)
+      (throwError
+        (Err ObjectInitError loc $
+          "missing member bindings: " <> Text.pack (show $ Set.toList missing)))
+    when (Set.size extra > 0)
+      (throwError
+        (Err ObjectInitError loc $
+          "extraneous bindings: " <> Text.pack (show $ Set.toList extra)))
     pure $ Object ident ref
 
 evalLit :: Interpreter a m => Ast.Lit a -> m Value
