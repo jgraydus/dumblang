@@ -88,7 +88,18 @@ topLevelScope scope = case scope.parent of
   Just parent -> topLevelScope parent
 
 std :: ClassDef a
-std = ClassDef { name = "Std", members = [], methods = Map.fromList [("print", Prim "print")] }
+std = ClassDef 
+  { name = "Std"
+  , members = []
+  , methods = Map.fromList
+      [ ("print", Prim "print")
+      , ("max", Prim "max")
+      , ("min", Prim "min")
+      , ("floor", Prim "floor")
+      , ("parseNumber", Prim "parseNumber")
+      , ("input", Prim "input")
+      ]
+  }
 
 mkTopLevelScope :: MonadIO m => Text -> [Ast.TopLevelDecl a] -> m (Scope a)
 mkTopLevelScope source decls = do
@@ -118,6 +129,7 @@ data ErrorType
   | FormatError
   | TypeError
   | IndexOutOfBounds
+  | ArgumentError
   deriving Show
 
 data InterpreterError a = Err ErrorType a Text
@@ -221,6 +233,11 @@ evalMethod loc metName obj args =
           pure result
         Just (Prim name) -> case name of
           "print" -> primPrint loc args
+          "max" -> primMax loc args
+          "min" -> primMin loc args
+          "floor" -> primFloor loc args
+          "parseNumber" -> primParseNumber loc args
+          "input" -> primInput loc args
           _ -> throwError (Err MethodNotFound loc name)
     Array ref -> case metName of
       "push" -> do
@@ -257,6 +274,43 @@ primPrint loc args =
       liftIO $ putStrLn $ Text.unpack str
       pure Null
     _ -> throwError (Err FormatError loc "missing format string")
+
+unwrapNumber :: Interpreter a m => a -> Value -> m Scientific
+unwrapNumber _ (Number n) = pure n
+unwrapNumber loc _ = throwError (Err TypeError loc "expecting a number")
+
+primMax :: Interpreter a m => a -> [Value] -> m Value
+primMax loc args = mapM (unwrapNumber loc) args >>= (pure . Number . maximum)
+
+primMin :: Interpreter a m => a -> [Value] -> m Value
+primMin loc args = mapM (unwrapNumber loc) args >>= (pure . Number . minimum)
+
+primFloor :: Interpreter a m => a -> [Value] -> m Value
+primFloor loc [v] = unwrapNumber loc v >>= pure . Number . fromIntegral . floor . toRealFloat
+primFloor loc _ = throwError (Err ArgumentError loc "expected one argument")
+
+primParseNumber :: Interpreter a m => a -> [Value] -> m Value
+primParseNumber loc [Str s] = pure . Number . read . Text.unpack $ s  -- TODO readMaybe
+primParseNumber loc [_] = throwError (Err TypeError loc "expected a string")
+primParseNumber loc _ = throwError (Err ArgumentError loc "expected one argument")
+
+primInput :: Interpreter a m => a -> [Value] -> m Value
+primInput loc [] = liftIO $ getLine >>= pure . Str . Text.pack
+primInput loc _ = throwError (Err ArgumentError loc "no arguments expected")
+
+
+{-
+exprLoc :: Ast.Expr a -> a
+exprLoc = \case
+  Ast.Id loc _ -> loc
+  Ast.Literal loc _ -> loc
+  Ast.Negate loc _ -> loc
+  Ast.BinaryOp loc _ _ _ -> loc
+  Ast.Invoke loc _ -> loc
+  Ast.Array loc _ -> loc
+  Ast.Index loc _ _ -> loc
+  Ast.Object loc _ _ -> loc
+-}
 
 evalExpr :: Interpreter a m => Ast.Expr a -> m Value
 evalExpr = \case
@@ -388,14 +442,18 @@ evalStmt ret = \case
     loop cond body
   Ast.Return _ expr -> evalExpr expr >>= ret
 
+defineStd :: Interpreter a m => m ()
+defineStd = do
+  defineVar "std"
+  ref <- liftIO $ newIORef Map.empty
+  writeVar (error "TODO") "std" $ Object "Std" ref
+
 interpret :: (DisplayError a, MonadIO m, MonadError String m) => Text -> Ast.Program a -> m ()
 interpret source (Ast.Program decls) = do
   tlScope <- mkTopLevelScope source decls
   result <- flip evalStateT tlScope $ evalContT $ runExceptT $ do
-    defineVar "std"
-    ref <- liftIO $ newIORef Map.empty
-    writeVar (error "TODO") "std" $ Object "Std" ref
-    evalSub (error "TODO") "main" []
+    defineStd
+    evalSub (error "TODO location for missing main?") "main" []
   case result of
     Left e -> throwError (displayError source e)
     Right _ -> pure ()
