@@ -14,6 +14,7 @@ data BinOp
   | Sub
   | Mult
   | Div
+  | Mod
   | GreaterThan
   | GreaterThanOrEquals
   | LessThan

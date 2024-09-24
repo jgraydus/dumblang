@@ -14,6 +14,7 @@ import Data.Scientific
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.IO qualified as Text
 import Data.Vector (Vector)
 import Data.Vector.Generic qualified as V
 import Data.Vector.Mutable (IOVector)
@@ -129,6 +130,7 @@ std = ClassDef
   , members = []
   , methods = Map.fromList
       [ ("print", Prim "print")
+      , ("format", Prim "format")
       , ("max", Prim "max")
       , ("min", Prim "min")
       , ("floor", Prim "floor")
@@ -264,6 +266,7 @@ evalMethod loc metName obj args =
           pure result
         Just (Prim name) -> case name of
           "print" -> primPrint loc args
+          "format" -> primFormat loc args
           "max" -> primMax loc args
           "min" -> primMin loc args
           "floor" -> primFloor loc args
@@ -288,8 +291,8 @@ evalMethod loc metName obj args =
     Null -> throwError (Err ValueIsNull loc "")
     _ -> throwError (Err NotAnObject loc "")
 
-primPrint :: Interpreter a m => a -> [Value] -> m Value
-primPrint loc args =
+stringFormat :: Interpreter a m => a -> [Value] -> m Text
+stringFormat loc args =
   case args of
     (Str fstr : vals) -> do
       let go t [] = if "{}" `Text.isInfixOf` t
@@ -301,10 +304,19 @@ primPrint loc args =
                           rest <- go (Text.drop 2 post) vs
                           pure $ pre <> Text.pack (show v) <> rest
                         else throwError (Err FormatError loc "too many args for format string")
-      str <- go fstr vals
-      liftIO $ putStrLn $ Text.unpack str
-      pure Null
+      go fstr vals
     _ -> throwError (Err FormatError loc "missing format string")
+
+primFormat :: Interpreter a m => a -> [Value] -> m Value
+primFormat loc args = do
+  s <- stringFormat loc args
+  pure $ Str s
+
+primPrint :: Interpreter a m => a -> [Value] -> m Value
+primPrint loc args = do
+  s <- stringFormat loc args
+  liftIO $ Text.putStrLn s
+  pure Null
 
 unwrapNumber :: Interpreter a m => a -> Value -> m Scientific
 unwrapNumber _ (Number n) = pure n
@@ -413,6 +425,7 @@ evalBinOp loc tag lv rv = case tag of
   Ast.Sub                 -> valSub loc lv rv
   Ast.Mult                -> valMul loc lv rv
   Ast.Div                 -> valDiv loc lv rv
+  Ast.Mod                 -> valMod loc lv rv
   Ast.GreaterThan         -> valGt  loc lv rv
   Ast.GreaterThanOrEquals -> valGte loc lv rv
   Ast.LessThan            -> valLt  loc lv rv
@@ -429,6 +442,17 @@ valAdd = numberBinOp (+) Number
 valSub = numberBinOp (-) Number
 valMul = numberBinOp (*) Number
 valDiv = numberBinOp (/) Number
+
+valMod :: Interpreter a m => a -> Value -> Value -> m Value
+valMod loc (Number n1) (Number n2) = do
+  a <- case floatingOrInteger n1 of
+         Left (_ :: Double) -> throwError (Err TypeError loc "expected an integer")
+         Right (n :: Integer) -> pure n
+  b <- case floatingOrInteger n2 of
+         Left (_ :: Double) -> throwError (Err TypeError loc "expected an integer")
+         Right (n :: Integer) -> pure n
+  pure $ Number $ fromIntegral (a `mod` b)
+valMod loc _ _ = throwError (Err TypeError loc "expected an integer")
 
 valGt, valGte, valLt, valLte :: Interpreter a m => a -> Value -> Value -> m Value
 valGt = numberBinOp (>) Boolean

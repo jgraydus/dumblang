@@ -154,7 +154,8 @@ operatorTable =
   , [ binaryOp Add Cross
     , binaryOp Sub Hyphen
     ]
-  , [ binaryOp GreaterThan AngleR
+  , [ binaryOp Mod Percent
+    , binaryOp GreaterThan AngleR
     , binaryOp GreaterThanOrEquals GTE
     , binaryOp LessThan AngleL
     , binaryOp LessThanOrEquals LTE

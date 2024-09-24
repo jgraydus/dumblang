@@ -1,0 +1,39 @@
+class FizzBuzzResult {
+  var n
+  var s
+
+  def getN { return n }
+  def getS { return s }
+}
+
+class FizzBuzzer {
+  var n
+
+  def next {
+    var s
+    s = ""
+    if n % 3 == 0 then { s = std.format("{}{}", s, "fizz") }
+    if n % 5 == 0 then { s = std.format("{}{}", s, "buzz") }
+    var result
+    result = FizzBuzzResult { n = n, s = s }
+    n = n + 1
+    return result
+  }
+}
+
+def main {
+  std.print("fizz buzz -- enter a positive integer:")
+  var n
+  n = std.max(0, std.floor(std.parseNumber(std.input())))
+
+  var fizzbuzzer
+  fizzbuzzer = FizzBuzzer { n = 1 }
+
+  while n > 0 {
+    var next
+    next = fizzbuzzer.next()
+    std.print("{} -> {}", next.getN(), next.getS())
+    n = n - 1
+  } 
+}
+

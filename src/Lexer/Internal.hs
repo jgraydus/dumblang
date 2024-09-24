@@ -38,7 +38,7 @@ keywordSize :: Keyword -> Pos
 keywordSize = mkPos . length . show
 
 data Punc
-  = LTE | GTE | EQU | NEQU | Assign | Dot | Comma | Cross | Hyphen | Star | Slash
+  = LTE | GTE | EQU | NEQU | Assign | Dot | Comma | Cross | Hyphen | Star | Percent | Slash
   | AngleL | AngleR | BraceL | BraceR | BracketL | BracketR | ParenL | ParenR
   deriving (Bounded, Enum, Eq, Ord)
 
@@ -54,6 +54,7 @@ instance Show Punc where
     Cross    -> "+"
     Hyphen   -> "-"
     Star     -> "*"
+    Percent  -> "%"
     Slash    -> "/"
     AngleL   -> "<"
     AngleR   -> ">"
