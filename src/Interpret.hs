@@ -346,8 +346,6 @@ primInput :: Interpreter a m => a -> [Value] -> m Value
 primInput _ [] = liftIO $ getLine >>= pure . Str . Text.pack
 primInput loc _ = throwError (Err ArgumentError loc "no arguments expected")
 
-
-{-
 exprLoc :: Ast.Expr a -> a
 exprLoc = \case
   Ast.Id loc _ -> loc
@@ -358,7 +356,6 @@ exprLoc = \case
   Ast.Array loc _ -> loc
   Ast.Index loc _ _ -> loc
   Ast.Object loc _ _ -> loc
--}
 
 evalExpr :: Interpreter a m => Ast.Expr a -> m Value
 evalExpr = \case
@@ -367,10 +364,7 @@ evalExpr = \case
   Ast.Negate loc expr -> evalExpr expr >>= \case
     Number n -> pure . Number $ (-1) * n
     _ -> throwError (Err TypeError loc "value is not a number")
-  Ast.BinaryOp loc binOp l r -> do
-    lv <- evalExpr l
-    rv <- evalExpr r
-    evalBinOp loc binOp lv rv
+  Ast.BinaryOp _ binOp l r -> evalBinOp binOp l r
   Ast.Invoke loc (Ast.SubR _ ident args) -> do
     args' <- mapM evalExpr args
     evalSub loc ident args'
@@ -419,52 +413,88 @@ evalLit = \case
   Ast.Str _ t -> pure $ Str t
   Ast.Boolean _ b -> pure $ Boolean b
 
-evalBinOp :: Interpreter a m => a -> Ast.BinOp -> Value -> Value -> m Value
-evalBinOp loc tag lv rv = case tag of
-  Ast.Add                 -> valAdd loc lv rv
-  Ast.Sub                 -> valSub loc lv rv
-  Ast.Mult                -> valMul loc lv rv
-  Ast.Div                 -> valDiv loc lv rv
-  Ast.Mod                 -> valMod loc lv rv
-  Ast.GreaterThan         -> valGt  loc lv rv
-  Ast.GreaterThanOrEquals -> valGte loc lv rv
-  Ast.LessThan            -> valLt  loc lv rv
-  Ast.LessThanOrEquals    -> valLte loc lv rv
-  Ast.Equals              -> valEq  lv rv
-  Ast.NotEquals           -> valNeq lv rv
+evalBinOp :: Interpreter a m => Ast.BinOp -> Ast.Expr a -> Ast.Expr a -> m Value
+evalBinOp tag l r = case tag of
+  Ast.Add                 -> valAdd l r
+  Ast.Sub                 -> valSub l r
+  Ast.Mult                -> valMul l r
+  Ast.Div                 -> valDiv l r
+  Ast.Mod                 -> valMod l r
+  Ast.GreaterThan         -> valGt  l r
+  Ast.GreaterThanOrEquals -> valGte l r
+  Ast.LessThan            -> valLt  l r
+  Ast.LessThanOrEquals    -> valLte l r
+  Ast.Equals              -> valEq  l r
+  Ast.NotEquals           -> valNeq l r
 
-numberBinOp :: Interpreter a m => (Scientific -> Scientific -> b) -> (b -> Value) -> a -> Value -> Value -> m Value
-numberBinOp op toVal _ (Number n1) (Number n2) = pure $ toVal (n1 `op` n2)
-numberBinOp _ _ loc _ _ = throwError (Err TypeError loc "")
+evalNumberExpr :: Interpreter a m => Ast.Expr a -> m Scientific
+evalNumberExpr expr = do
+  v <- evalExpr expr
+  case v of
+    Number n -> pure n
+    _ -> throwError (Err TypeError (exprLoc expr) "expected a number")
 
-valAdd, valSub, valMul, valDiv :: Interpreter a m => a -> Value -> Value -> m Value
+numberBinOp :: Interpreter a m =>
+  (Scientific -> Scientific -> b) ->
+  (b -> c) ->
+  Ast.Expr a -> Ast.Expr a -> m c
+numberBinOp op toVal lexpr rexpr = do
+  ln <- evalNumberExpr lexpr
+  rn <- evalNumberExpr rexpr
+  pure $ toVal $ ln `op` rn
+{-
+evalBooleanExpr :: Interpreter a m => Ast.Expr a -> m Scientific
+evalBooleanExpr = do
+  v <- evalExpr expr
+  case v of
+    Boolean b -> pure b
+    _ -> throwError (Err TypeError (exprLoc expr) "expected a boolean")
+
+booleanBinOp :: Interpreter a m =>
+  (Bool -> Bool -> b) ->
+  (b -> Value) ->
+  Ast.Expr a -> Ast.Expr a -> m Value
+booleanBinOp op toVal lexpr rexpr = do
+  ln <- evalBooleanExpr lexpr
+  rn <- evalBooleanExpr rexpr
+  pure $ toVal $ ln `op` rn
+-}
+valAdd, valSub, valMul, valDiv :: Interpreter a m => Ast.Expr a -> Ast.Expr a -> m Value
 valAdd = numberBinOp (+) Number
 valSub = numberBinOp (-) Number
 valMul = numberBinOp (*) Number
 valDiv = numberBinOp (/) Number
 
-valMod :: Interpreter a m => a -> Value -> Value -> m Value
-valMod loc (Number n1) (Number n2) = do
+valMod :: Interpreter a m => Ast.Expr a -> Ast.Expr a -> m Value
+valMod l r = do
+  (n1, n2) <- numberBinOp (,) id l r
   a <- case floatingOrInteger n1 of
-         Left (_ :: Double) -> throwError (Err TypeError loc "expected an integer")
+         Left (_ :: Double) -> throwError (Err TypeError (exprLoc l) "expected an integer")
          Right (n :: Integer) -> pure n
   b <- case floatingOrInteger n2 of
-         Left (_ :: Double) -> throwError (Err TypeError loc "expected an integer")
+         Left (_ :: Double) -> throwError (Err TypeError (exprLoc r) "expected an integer")
          Right (n :: Integer) -> pure n
   pure $ Number $ fromIntegral (a `mod` b)
-valMod loc _ _ = throwError (Err TypeError loc "expected an integer")
 
-valGt, valGte, valLt, valLte :: Interpreter a m => a -> Value -> Value -> m Value
+valGt, valGte, valLt, valLte :: Interpreter a m => Ast.Expr a -> Ast.Expr a -> m Value
 valGt = numberBinOp (>) Boolean
 valGte = numberBinOp (>=) Boolean
 valLt = numberBinOp (<) Boolean
 valLte = numberBinOp (<=) Boolean
 
-valEq :: Interpreter a m => Value -> Value -> m Value
-valEq v1 v2 = Boolean <$> valueEq v1 v2
+valEq :: Interpreter a m => Ast.Expr a -> Ast.Expr a -> m Value
+valEq l r = do
+  l' <- evalExpr l
+  r' <- evalExpr r
+  v  <- valueEq l' r'
+  pure $ Boolean v
 
-valNeq :: Interpreter a m => Value -> Value -> m Value
-valNeq v1 v2 = Boolean . not <$> valueEq v1 v2
+valNeq :: Interpreter a m => Ast.Expr a -> Ast.Expr a -> m Value
+valNeq l r = do
+  l' <- evalExpr l
+  r' <- evalExpr r
+  v  <- valueEq l' r'
+  pure $ Boolean (not v)
 
 evalStmt :: Interpreter a m => (Value -> m ()) -> Ast.Stmt a -> m ()
 evalStmt ret = \case
