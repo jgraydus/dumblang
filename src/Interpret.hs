@@ -4,9 +4,7 @@ import Ast qualified
 import Control.Monad (forM_, when)
 import Control.Monad.Cont
 import Control.Monad.Except
-import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.Monad.State
-import Data.Foldable (foldl')
 import Data.Function ((&))
 import Data.IORef
 import Data.Map.Strict (Map)
@@ -17,7 +15,6 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Vector (Vector)
-import Data.Vector.Generic ((!))
 import Data.Vector.Generic qualified as V
 import Data.Vector.Mutable (IOVector)
 import Data.Vector.Mutable qualified as M
@@ -221,7 +218,7 @@ lookupSubroutine :: Interpreter a m => a -> Text -> m (Subroutine a)
 lookupSubroutine loc name = get >>= go
   where
     go s = case Map.lookup name s.subroutines of
-      Just s -> pure s
+      Just sr -> pure sr
       Nothing -> case s.parent of
         Just p -> go p
         Nothing -> throwError (Err SubroutineNotFound loc name)
@@ -247,16 +244,16 @@ evalSub loc name args = do
       result <- callCC $ \ret -> mapM_ (evalStmt ret) body >> pure Null
       put scope
       pure result
-    Prim name -> error "TODO eval Prim"
+    Prim _name -> error "TODO eval Prim"
 
 evalMethod :: Interpreter a m => a -> Text -> Value -> [Value] -> m Value
 evalMethod loc metName obj args =
   case obj of
-    Object name bindings -> do
-      ClassDef { methods } <- lookupClassDef loc name
+    Object clName bindings -> do
+      ClassDef { methods } <- lookupClassDef loc clName
       case Map.lookup metName methods of
         Nothing -> throwError (Err MethodNotFound loc metName)
-        Just (Subroutine { name, params, body }) -> do
+        Just (Subroutine { params, body }) -> do
           scope <- get
           paramBindings <- liftIO $ newIORef $ Map.fromList $ zip params args
           let objScope = childScope (topLevelScope scope) bindings (Just methods)
@@ -320,7 +317,8 @@ primMin :: Interpreter a m => a -> [Value] -> m Value
 primMin loc args = mapM (unwrapNumber loc) args >>= (pure . Number . minimum)
 
 primFloor :: Interpreter a m => a -> [Value] -> m Value
-primFloor loc [v] = unwrapNumber loc v >>= pure . Number . fromIntegral . floor . toRealFloat
+primFloor loc [v] = unwrapNumber loc v >>=
+  pure . Number . (fromIntegral @Integer) . (floor @Double) . toRealFloat
 primFloor loc _ = throwError (Err ArgumentError loc "expected one argument")
 
 primParseNumber :: Interpreter a m => a -> [Value] -> m Value
@@ -385,7 +383,7 @@ evalExpr = \case
       (Array _, _) -> throwError (Err TypeError loc "index is not an integer")
       (_,_) -> throwError (Err TypeError loc "only arrays can be indexed")
   Ast.Object loc ident bs -> do
-    let evalBinding (ident, expr) = (ident,) <$> evalExpr expr
+    let evalBinding (idt, expr) = (idt,) <$> evalExpr expr
     bindings <- Map.fromList <$> mapM evalBinding bs
     ref <- liftIO $ newIORef bindings
     classDef <- lookupClassDef loc ident
