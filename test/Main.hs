@@ -3,7 +3,7 @@ module Main where
 import Ast
 import Lexer
 import Lexer.Internal
-import Parser
+import Parser hiding (parse)
 import Test.Hspec
 import Test.Hspec.Megaparsec
 import Text.Megaparsec (initialPos, parse, runParser')
@@ -67,16 +67,16 @@ main = hspec $ parallel $ do
   describe "parser" $ do
     let parse' p tk = parse p "" (TokStream { inner = map (, initialPos "") tk, source = "" })
 
-        mult_ a b = BinaryOp () $ Mult a b
-        div_ a b = BinaryOp () $ Div a b
-        add_ a b = BinaryOp () $ Add a b
-        sub_ a b = BinaryOp () $ Sub a b
-        lt_ a b = BinaryOp () $ LessThan a b
-        lte_ a b = BinaryOp () $ LessThanOrEquals a b
-        gt_ a b = BinaryOp () $ GreaterThan a b
-        gte_ a b = BinaryOp () $ GreaterThanOrEquals a b
-        e_ a b = BinaryOp () $ Equals a b
-        ne_ a b = BinaryOp () $ NotEquals a b
+        mult_ a b = BinaryOp () Mult a b
+        div_ a b = BinaryOp () Div a b
+        add_ a b = BinaryOp () Add a b
+        sub_ a b = BinaryOp () Sub a b
+        lt_ a b = BinaryOp () LessThan a b
+        lte_ a b = BinaryOp () LessThanOrEquals a b
+        gt_ a b = BinaryOp () GreaterThan a b
+        gte_ a b = BinaryOp () GreaterThanOrEquals a b
+        e_ a b = BinaryOp () Equals a b
+        ne_ a b = BinaryOp () NotEquals a b
         litnum_ = Literal () . Number ()
         litbool_ = Literal () . Boolean ()
         litstr_ = Literal () . Str ()
