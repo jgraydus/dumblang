@@ -21,6 +21,8 @@ data BinOp
   | LessThanOrEquals
   | Equals
   | NotEquals
+  | And
+  | Or
   deriving (Eq, Show)
 
 data Lit a
@@ -38,6 +40,7 @@ data Expr a
   = Id a Ident
   | Literal a (Lit a)
   | Negate a (Expr a)
+  | Not a (Expr a)
   | BinaryOp a BinOp (Expr a) (Expr a)
   | Invoke a (Inv a)
   | Array a [Expr a]

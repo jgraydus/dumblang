@@ -351,6 +351,7 @@ exprLoc = \case
   Ast.Id loc _ -> loc
   Ast.Literal loc _ -> loc
   Ast.Negate loc _ -> loc
+  Ast.Not loc _ -> loc
   Ast.BinaryOp loc _ _ _ -> loc
   Ast.Invoke loc _ -> loc
   Ast.Array loc _ -> loc
@@ -361,9 +362,8 @@ evalExpr :: Interpreter a m => Ast.Expr a -> m Value
 evalExpr = \case
   Ast.Id loc ident -> readVar loc ident
   Ast.Literal _ lit -> evalLit lit
-  Ast.Negate loc expr -> evalExpr expr >>= \case
-    Number n -> pure . Number $ (-1) * n
-    _ -> throwError (Err TypeError loc "value is not a number")
+  Ast.Negate _ expr -> Number . negate <$> evalNumberExpr expr
+  Ast.Not _ expr -> Boolean . not <$> evalBooleanExpr expr
   Ast.BinaryOp _ binOp l r -> evalBinOp binOp l r
   Ast.Invoke loc (Ast.SubR _ ident args) -> do
     args' <- mapM evalExpr args
@@ -426,6 +426,8 @@ evalBinOp tag l r = case tag of
   Ast.LessThanOrEquals    -> valLte l r
   Ast.Equals              -> valEq  l r
   Ast.NotEquals           -> valNeq l r
+  Ast.And                 -> valAnd l r
+  Ast.Or                  -> valOr  l r
 
 evalNumberExpr :: Interpreter a m => Ast.Expr a -> m Scientific
 evalNumberExpr expr = do
@@ -442,23 +444,24 @@ numberBinOp op toVal lexpr rexpr = do
   ln <- evalNumberExpr lexpr
   rn <- evalNumberExpr rexpr
   pure $ toVal $ ln `op` rn
-{-
-evalBooleanExpr :: Interpreter a m => Ast.Expr a -> m Scientific
-evalBooleanExpr = do
+
+evalBooleanExpr :: Interpreter a m => Ast.Expr a -> m Bool
+evalBooleanExpr expr = do
   v <- evalExpr expr
   case v of
     Boolean b -> pure b
     _ -> throwError (Err TypeError (exprLoc expr) "expected a boolean")
-
+{-
 booleanBinOp :: Interpreter a m =>
   (Bool -> Bool -> b) ->
-  (b -> Value) ->
-  Ast.Expr a -> Ast.Expr a -> m Value
+  (b -> c) ->
+  Ast.Expr a -> Ast.Expr a -> m c
 booleanBinOp op toVal lexpr rexpr = do
-  ln <- evalBooleanExpr lexpr
-  rn <- evalBooleanExpr rexpr
-  pure $ toVal $ ln `op` rn
+  l <- evalBooleanExpr lexpr
+  r <- evalBooleanExpr rexpr
+  pure $ toVal $ l `op` r
 -}
+
 valAdd, valSub, valMul, valDiv :: Interpreter a m => Ast.Expr a -> Ast.Expr a -> m Value
 valAdd = numberBinOp (+) Number
 valSub = numberBinOp (-) Number
@@ -495,6 +498,18 @@ valNeq l r = do
   r' <- evalExpr r
   v  <- valueEq l' r'
   pure $ Boolean (not v)
+
+valAnd :: Interpreter a m => Ast.Expr a -> Ast.Expr a -> m Value
+valAnd l r = do
+  lb <- evalBooleanExpr l
+  if not lb then pure $ Boolean False
+  else Boolean <$> evalBooleanExpr r
+
+valOr :: Interpreter a m => Ast.Expr a -> Ast.Expr a -> m Value
+valOr l r = do
+  lb <- evalBooleanExpr l
+  if lb then pure $ Boolean True
+  else Boolean <$> evalBooleanExpr r
 
 evalStmt :: Interpreter a m => (Value -> m ()) -> Ast.Stmt a -> m ()
 evalStmt ret = \case

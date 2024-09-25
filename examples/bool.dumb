@@ -1,0 +1,14 @@
+def foo() {
+  std.print("HERE")
+  return true
+}
+
+def main {
+   // verify boolean operators and short-circuiting behavior of these operators
+   true || foo()
+   !false || foo()
+   false && foo()
+   !true && foo()
+   // program should not print anything
+}
+

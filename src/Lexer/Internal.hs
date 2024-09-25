@@ -39,31 +39,35 @@ keywordSize = mkPos . length . show
 
 data Punc
   = LTE | GTE | EQU | NEQU | Assign | Dot | Comma | Cross | Hyphen | Star | Percent | Slash
-  | AngleL | AngleR | BraceL | BraceR | BracketL | BracketR | ParenL | ParenR
+  | AngleL | AngleR | BraceL | BraceR | BracketL | BracketR | ParenL | ParenR | Ampersand
+  | Pipe | Bang
   deriving (Bounded, Enum, Eq, Ord)
 
 instance Show Punc where
   show = \case
-    LTE      -> "<="
-    GTE      -> ">="
-    EQU      -> "=="
-    NEQU     -> "!="
-    Assign   -> "="
-    Dot      -> "."
-    Comma    -> ","
-    Cross    -> "+"
-    Hyphen   -> "-"
-    Star     -> "*"
-    Percent  -> "%"
-    Slash    -> "/"
-    AngleL   -> "<"
-    AngleR   -> ">"
-    BraceL   -> "{"
-    BraceR   -> "}"
-    BracketL -> "["
-    BracketR -> "]"
-    ParenL   -> "("
-    ParenR   -> ")"
+    LTE       -> "<="
+    GTE       -> ">="
+    EQU       -> "=="
+    NEQU      -> "!="
+    Assign    -> "="
+    Dot       -> "."
+    Comma     -> ","
+    Cross     -> "+"
+    Hyphen    -> "-"
+    Star      -> "*"
+    Percent   -> "%"
+    Slash     -> "/"
+    AngleL    -> "<"
+    AngleR    -> ">"
+    BraceL    -> "{"
+    BraceR    -> "}"
+    BracketL  -> "["
+    BracketR  -> "]"
+    ParenL    -> "("
+    ParenR    -> ")"
+    Ampersand -> "&"
+    Pipe      -> "|"
+    Bang      -> "!"
 
 puncSize :: Punc -> Pos
 puncSize = mkPos . length . show

@@ -143,29 +143,34 @@ f .*. g = \sp e1 e2 -> f sp (g e1 e2)
 
 operatorTable :: GetPos a => [[Operator Parser (Expr a)]]
 operatorTable =
-  [ [ Prefix $ Negate <$> (pos <* p Hyphen)
-    , Postfix $ (foldr1 (flip (.))
+  [ [ Postfix $ (foldr1 (flip (.))
               <$> some ((\sp a b e -> Invoke sp $ Met sp e a b) <$> pos <*> (dot >> identP) <*> argsP))
     , Postfix $ (\sp a e -> Index sp e a) <$> pos <*> between lBracket rBracket exprP
     ]
-  , [ binaryOp Mult Star
-    , binaryOp Div Slash
+  , [ Prefix $ Negate <$> (pos <* p Hyphen)
+    , Prefix $ Not <$> (pos <* p Bang)
     ]
-  , [ binaryOp Add Cross
-    , binaryOp Sub Hyphen
+  , [ binaryOp Mult (p Star)
+    , binaryOp Div (p Slash)
+    , binaryOp Mod (p Percent)
     ]
-  , [ binaryOp Mod Percent
-    , binaryOp GreaterThan AngleR
-    , binaryOp GreaterThanOrEquals GTE
-    , binaryOp LessThan AngleL
-    , binaryOp LessThanOrEquals LTE
-    , binaryOp Equals EQU
-    , binaryOp NotEquals NEQU
+  , [ binaryOp Add (p Cross)
+    , binaryOp Sub (p Hyphen)
     ]
+  , [ binaryOp GreaterThan (p AngleR)
+    , binaryOp GreaterThanOrEquals (p GTE)
+    , binaryOp LessThan (p AngleL)
+    , binaryOp LessThanOrEquals (p LTE)
+    ]
+  , [ binaryOp Equals (p EQU)
+    , binaryOp NotEquals (p NEQU)
+    ]
+  , [ binaryOp And (p Ampersand >> p Ampersand) ]
+  , [ binaryOp Or (p Pipe >> p Pipe) ]
   ]
   where
     p = single . PuncT
-    binaryOp tag tok = InfixL $ BinaryOp <$> (pos <* p tok) <*> pure tag
+    binaryOp tag ptok = InfixL $ BinaryOp <$> (pos <* ptok) <*> pure tag
 
 classItemP :: GetPos a => Parser (ClassItem a)
 classItemP = member <|> method
